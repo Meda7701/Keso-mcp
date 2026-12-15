@@ -42,6 +42,8 @@ l’enregistrement : les opérations cochées visent alors la nouvelle destinati
 Limites par connecteur : 100 opérations cochées (1000 proposées), chacune avec au plus 50 paramètres
 et 50 propriétés de corps JSON. Voir les [règles de découverte](docs/architecture.md#découverte-openapi).
 
+Liste des services testés, probables et non compatibles : [`docs/services-compatibles.md`](docs/services-compatibles.md).
+
 ## Prérequis
 
 - Node.js 22 ou supérieur ;
