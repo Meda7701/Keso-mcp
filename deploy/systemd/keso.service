@@ -1,0 +1,24 @@
+[Unit]
+Description=Keso MCP server and dashboard
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=keso
+Group=keso
+WorkingDirectory=/opt/keso
+EnvironmentFile=/etc/keso/keso.env
+Environment=NODE_ENV=production
+ExecStart=/opt/node22/bin/node /opt/keso/dist/server/index.js
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/keso
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
