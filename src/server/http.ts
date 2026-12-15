@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { db as defaultDb } from "../db/client.js";
-import { AllowlistViolationError, CONNECTOR_ID_PATTERN, connectorAllowlist, loadConnectors } from "../proxy/allowlist.js";
+import { AllowlistViolationError, CONNECTOR_ID_PATTERN } from "../proxy/allowlist.js";
 import { forwardStream, PROXY_STREAM_AUDIT_ACTION, ProxyError, type ProxyContext } from "../proxy/client.js";
 import { loadMasterKey } from "../security/crypto.js";
 import { authenticate as authenticateToken, handleMcpRequest, MCP_PATH, type McpDeps } from "../mcp/server.js";
@@ -100,17 +100,11 @@ export function parsePublicBaseUrl(rawValue: string | undefined): string | undef
 
 export function loadDepsFromEnv(env: NodeJS.ProcessEnv = process.env): KesoServerDeps {
   const database = defaultDb;
-  const connectors = loadConnectors(env);
-  const gitea = connectors.find((connector) => connector.id === "gitea");
-  if (gitea === undefined) {
-    throw new Error("a connector named gitea is required");
-  }
-  const allowlist = connectorAllowlist(gitea);
   const masterKey = loadMasterKey(env);
   const dashboardAuth = loadDashboardAuth(env);
+  // Les connecteurs viennent de la configuration dynamique, rechargée à chaque requête.
   const proxy: ProxyContext = {
-    connectors,
-    allowlist,
+    connectors: [],
     db: database,
     masterKey,
   };
@@ -122,7 +116,6 @@ export function loadDepsFromEnv(env: NodeJS.ProcessEnv = process.env): KesoServe
       db: database,
       masterKey,
       env,
-      initialProxyAllowlist: allowlist,
       initialDashboardAuth: dashboardAuth,
     }),
   };
@@ -314,7 +307,6 @@ async function routeRequest(deps: KesoServerDeps, limiter: FixedWindowRateLimite
     if (deps.dynamicConfig !== undefined) {
       const config = await deps.dynamicConfig.get();
       deps.proxy.connectors = config.connectors;
-      deps.proxy.allowlist = config.proxyAllowlist;
       dashboardAuth = config.dashboardAuth;
       corsAllowedOrigin = config.corsAllowedOrigin ?? undefined;
       mcpRateLimit = { limit: config.mcpRateLimit, windowMs: config.mcpRateWindowMs };

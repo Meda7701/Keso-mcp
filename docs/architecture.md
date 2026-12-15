@@ -20,8 +20,8 @@ Clients LAN/VPN ── https://keso.example.com ──► nginx-ui (.100, Authel
                                                         │ (DNS interne pfsense, wildcard *.example.com)
                                                         ▼
                                                   Keso (Node.js, .31:3000, port 3000 réservé à .100)
-                                                        ├─ proxy allowlisté ─► Gitea (10.0.0.30:3000)
-                                                        ├─ proxy allowlisté ─► n8n / Obsidian / autres connecteurs
+                                                        ├─ proxy allowlisté ─► connecteurs configurés
+                                                        │                      (Gitea, Venice, n8n…, aucun intégré au code)
                                                         └─► PostgreSQL (10.0.0.32:5432/keso)
 ```
 
@@ -75,9 +75,9 @@ le reverse proxy configuré.
 
 La liste n'est pas figée au démarrage : le serveur MCP stateless est recréé à
 chaque requête à partir de la configuration effective. Un ajout ou un retrait
-dans `connectors` est donc visible au prochain `tools/list`. Les dix outils
-historiques `gitea.*` gardent leurs noms, tool_id et scopes ; leurs handlers
-sélectionnent désormais explicitement le connecteur `gitea` dans ce même proxy.
+dans `connectors` est donc visible au prochain `tools/list`. Aucun outil n'est
+écrit à la main pour un service : chaque connecteur publie `<id>.call` et un
+outil par opération cochée. Sans connecteur, `tools/list` répond une liste vide.
 
 ### Découverte OpenAPI
 
@@ -180,14 +180,21 @@ Le contrat JSON conserve les propriétés d'administration plates et ajoute la
 clé canonique `connectors`. Chaque entrée contient `id`, `scheme`, `host`,
 `port`, `pathPatterns`, `timeoutMs`, `maxBodyBytes` et le champ write-only
 `auth`: `{type: "bearer", secret}` ou `{type: "basic", username, secret}`.
-Au moins une entrée et un unique connecteur `gitea` sont requis. Les secrets
+La liste peut être vide et aucun identifiant n'est imposé. Les secrets
 ressortent uniquement sous la forme `********` (ou `null` lorsqu'ils ne sont pas
-configurés). Les propriétés `gitea*` restent une vue de compatibilité
-du connecteur `gitea` et sont migrées, avec les variables `KESO_GITEA_*`, à la
-première lecture ; la clé `connectors` est écrite au prochain `PUT`, sans
-migration de schéma SQL. Une entrée de l'ancienne forme avec `secret` à la
-racine est relue comme une authentification Bearer puis réécrite au format
-canonique au prochain `PUT`.
+configurés). Les identifiants doivent être uniques.
+
+Reprise des premières versions (`src/dashboard/legacy-gitea.ts`) : tant
+qu'aucune clé `connectors` n'est enregistrée, les anciennes clés plates
+`gitea_*` (dont le secret `gitea_token`) ou, à défaut, les variables
+`KESO_GITEA_*` deviennent un connecteur ordinaire nommé `gitea`. Sans hôte
+connu, avec une valeur invalide ou un secret illisible, aucun connecteur n'est
+créé. Le prochain `PUT` écrit `connectors` et ces valeurs ne sont plus lues,
+sans migration de schéma SQL. Les propriétés plates `gitea*` de
+`/api/config`, la route `/api/config/proxy` et le bootstrap
+`/api/bootstrap/secret-gitea` n'existent plus. Une entrée de l'ancienne forme
+avec `secret` à la racine est relue comme une authentification Bearer puis
+réécrite au format canonique au prochain `PUT`.
 
 ## Persistance et déploiement
 

@@ -210,13 +210,6 @@ function publicConfig(): Record<string, unknown> {
       { id: "gitea", scheme: "https", host: "gitea.example.test", port: 443, pathPatterns: ["/api/v1/"], timeoutMs: 10000, maxBodyBytes: 10485760, auth: { type: "bearer", secret: "********" } },
       { id: "n8n", scheme: "http", host: "n8n.example.test", port: 5678, pathPatterns: ["/webhook/"], timeoutMs: 5000, maxBodyBytes: 4096, auth: { type: "basic", username: "bot", secret: "********" } },
     ],
-    giteaScheme: "https",
-    giteaHost: "gitea.example.test",
-    giteaPort: 443,
-    giteaPaths: ["/api/v1/"],
-    giteaTimeoutMs: 10000,
-    giteaMaxBodyBytes: 10485760,
-    giteaToken: "********",
     mcpRateLimit: 60,
     mcpRateWindowMs: 60000,
     apiRateLimit: 120,
@@ -252,7 +245,6 @@ function apiRoutes(overrides: Record<string, FetchRoute> = {}): Record<string, F
         { id: "2", actor: "token:1", action: "tool.call", toolId: "gitea.repos.list", payload: { ok: true }, ts: "2026-11-29T09:00:00.000Z" },
       ] },
     }),
-    "GET /api/config/proxy": () => ({ status: 200, body: { proxy: { scheme: "https", host: "gitea.example.test", port: 443, paths: ["^/api/v1/"] } } }),
     ...overrides,
   };
 }
@@ -310,7 +302,7 @@ describe("coquille HTML du dashboard", () => {
       connecteurs: ["connectors-form", "connectors", "add-connector", "connector-template"],
       jetons: ["token-form", "scopes", "tokens", "new-token"],
       audit: ["audit", "integrity", "refresh-audit"],
-      configuration: ["legacy-form", "giteaHost", "giteaPaths", "bootstrap-card", "bootstrap-form", "flat-config", "proxy"],
+      configuration: ["flat-config"],
     };
     for (const [section, ids] of Object.entries(blocks)) {
       const panel = browser.document.byId(`section-${section}`);
@@ -387,7 +379,7 @@ describe("navigation par fragment", () => {
     expect(browser.document.activeElement).toBe(toggle);
   });
 
-  it("charge l'audit et l'allowlist à la première ouverture de leur section seulement", async () => {
+  it("charge l'audit à la première ouverture de sa section seulement", async () => {
     const browser = await openDashboard("/");
     const count = (path: string): number => browser.calls.filter((call) => call.path === path).length;
     expect(count("/api/audit?limit=100")).toBe(0);
@@ -395,9 +387,6 @@ describe("navigation par fragment", () => {
     await browser.navigate("#/vue-ensemble");
     await browser.navigate("#/audit");
     expect(count("/api/audit?limit=100")).toBe(1);
-    expect(count("/api/config/proxy")).toBe(0);
-    await browser.navigate("#/configuration");
-    expect(count("/api/config/proxy")).toBe(1);
   });
 });
 
@@ -609,12 +598,15 @@ describe("rendu des sections", () => {
     expect(rows[1]?.textContent).toContain("gitea.repos.list");
   });
 
-  it("connecteurs : une carte par connecteur, auth bearer/basic, gitea verrouillé", async () => {
+  it("connecteurs : une carte par connecteur, auth bearer/basic, aucun connecteur imposé", async () => {
     const browser = await openDashboard("/#/connecteurs");
     const cards = browser.document.byId("connectors").querySelectorAll(".connector-card");
     expect(cards).toHaveLength(2);
     const [gitea, n8n] = cards;
-    expect(gitea?.querySelector('[data-field="id"]')?.readOnly).toBe(true);
+    for (const card of cards) {
+      expect(card.querySelector('[data-field="id"]')?.readOnly).not.toBe(true);
+      expect(card.querySelector("[data-remove-connector]")?.disabled).not.toBe(true);
+    }
     expect(gitea?.querySelector("[data-basic-field]")?.hidden).toBe(true);
     expect(n8n?.querySelector("[data-basic-field]")?.hidden).toBe(false);
     expect(n8n?.querySelector('[data-field="username"]')?.value).toBe("bot");
@@ -643,161 +635,26 @@ describe("rendu des sections", () => {
     expect(browser.document.byId("result").textContent).toContain("Diff audité : mcpRateLimit.");
   });
 
-  it("configuration : clés plates historiques, vue effective et allowlist", async () => {
+  it("configuration : vue effective en lecture seule, secrets masqués, aucune clé propre à un service", async () => {
     const browser = await openDashboard("/#/configuration");
-    expect(browser.document.byId("giteaHost").value).toBe("gitea.example.test");
-    expect(browser.document.byId("giteaPaths").value).toBe("/api/v1/");
     const flatKeys = Array.from(browser.document.byId("flat-config").querySelectorAll("tr"), (row) => row.children[0]?.textContent);
-    expect(flatKeys).toContain("giteaToken");
+    expect(flatKeys).toContain("proxySharedSecret");
     expect(flatKeys).not.toContain("connectors");
+    expect(flatKeys.filter((key) => key?.startsWith("gitea"))).toEqual([]);
     expect(browser.document.byId("flat-config").textContent).toContain('"********"');
-    expect(browser.document.byId("proxy").textContent).toContain("https://gitea.example.test:443");
-
-    browser.document.byId("giteaPort").value = "8443";
-    browser.document.byId("legacy-form").dispatchEvent(new FakeEvent("submit"));
-    await browser.settle();
-    expect(puts(browser).map((call) => call.body)).toEqual([{ giteaPort: 8443 }]);
-  });
-
-  it("configuration : formulaire de bootstrap du secret Gitea réservé à la session admin", async () => {
-    // Session admin (permission config:write de /api/me) : la carte est visible et le POST part.
-    const admin = await openDashboard("/#/configuration", {
-      "POST /api/bootstrap/secret-gitea": () => ({ status: 201, body: { initialized: true } }),
-    });
-    expect(admin.document.byId("bootstrap-card").hidden).toBe(false);
-    admin.document.byId("bootstrap-token").value = "gitea-bootstrap-secret";
-    admin.document.byId("bootstrap-form").dispatchEvent(new FakeEvent("submit"));
-    await admin.settle();
-    expect(admin.calls.filter((call) => call.method === "POST" && call.path === "/api/bootstrap/secret-gitea").map((call) => call.body)).toEqual([{ token: "gitea-bootstrap-secret" }]);
-    expect(admin.document.byId("bootstrap-result").textContent).toContain("Secret Gitea initialisé");
-    expect(admin.document.byId("bootstrap-result").className).toBe("notice success");
-
-    // Session non admin : la carte reste cachée, aucun appel bootstrap.
-    const nonAdminMe = {
-      status: 200,
-      body: { identity: { name: "user@example.test", email: "user@example.test", provider: "cloudflare-access", actor: "user@example.test", roles: [], scopes: [], permissions: ["dashboard:read", "tokens:manage"] } },
-    };
-    const nonAdmin = await openDashboard("/#/configuration", { "GET /api/me": () => nonAdminMe });
-    expect(nonAdmin.document.byId("bootstrap-card").hidden).toBe(true);
-    expect(nonAdmin.calls.filter((call) => call.path === "/api/bootstrap/secret-gitea")).toHaveLength(0);
-  });
-
-  it("configuration : après bootstrap du secret Gitea, le PUT des connecteurs envoie le secret masqué (jamais null)", async () => {
-    const sansSecret = (): Record<string, unknown> => ({
-      ...publicConfig(),
-      giteaToken: null,
-      connectors: (publicConfig().connectors as Array<Record<string, unknown>>).map((connector) =>
-        connector.id === "gitea" ? { ...connector, auth: { type: "bearer", secret: null } } : connector
-      ),
-    });
-    let config: Record<string, unknown> = sansSecret();
-    const routes: Record<string, FetchRoute> = {
-      "GET /api/config": () => ({ status: 200, body: { config } }),
-      "POST /api/bootstrap/secret-gitea": () => {
-        config = publicConfig();
-        return { status: 201, body: { initialized: true } };
-      },
-    };
-    const cardOf = (browser: Browser, id: string): FakeElement | undefined =>
-      Array.from(browser.document.byId("connectors").querySelectorAll(".connector-card")).find(
-        (card) => card.querySelector('[data-field="id"]')?.value === id
-      );
-    const giteaSecretOf = (body: unknown): unknown =>
-      (body as { connectors: Array<{ id: string; auth: { secret: unknown } }> }).connectors.find((entry) => entry.id === "gitea")?.auth.secret;
-    const setN8nTimeout = (browser: Browser, value: string): void => {
-      const field = cardOf(browser, "n8n")?.querySelector('[data-field="timeoutMs"]');
-      if (!field) throw new Error("champ timeoutMs du connecteur n8n introuvable");
-      field.value = value;
-    };
-    const lastConnectorsPut = (browser: Browser): unknown =>
-      puts(browser).map((call) => call.body).find((body) => Array.isArray((body as { connectors?: unknown }).connectors));
-
-    // Cas 1 : aucune modification non enregistrée → rechargement complet de la config après le bootstrap.
-    const clean = await openDashboard("/#/configuration", routes);
-    clean.document.byId("bootstrap-token").value = "gitea-bootstrap-secret";
-    clean.document.byId("bootstrap-form").dispatchEvent(new FakeEvent("submit"));
-    await clean.settle();
-    expect(clean.calls.filter((call) => call.method === "GET" && call.path === "/api/config")).toHaveLength(2);
-    setN8nTimeout(clean, "6000");
-    clean.document.byId("connectors-form").dispatchEvent(new FakeEvent("input"));
-    clean.document.byId("connectors-form").dispatchEvent(new FakeEvent("submit"));
-    await clean.settle();
-    expect(giteaSecretOf(lastConnectorsPut(clean))).toBe("********");
-
-    // Cas 2 : modifications non enregistrées → pas de rechargement, currentConfig patché (secret masqué + indice de la carte).
-    config = sansSecret();
-    const dirty = await openDashboard("/#/configuration", routes);
-    setN8nTimeout(dirty, "7000");
-    dirty.document.byId("connectors-form").dispatchEvent(new FakeEvent("input"));
-    dirty.document.byId("bootstrap-token").value = "gitea-bootstrap-secret";
-    dirty.document.byId("bootstrap-form").dispatchEvent(new FakeEvent("submit"));
-    await dirty.settle();
-    expect(dirty.calls.filter((call) => call.method === "GET" && call.path === "/api/config")).toHaveLength(1);
-    expect(cardOf(dirty, "gitea")?.querySelector("[data-secret-hint]")?.textContent).toContain("Secret configuré");
-    dirty.document.byId("connectors-form").dispatchEvent(new FakeEvent("submit"));
-    await dirty.settle();
-    expect(giteaSecretOf(lastConnectorsPut(dirty))).toBe("********");
-
-    // Cas 3 : le bootstrap répond 409 (déjà initialisé) → synchronisation identique au succès.
-    config = sansSecret();
-    const conflict = await openDashboard("/#/configuration", {
-      ...routes,
-      "POST /api/bootstrap/secret-gitea": () => {
-        config = publicConfig();
-        return { status: 409, body: { error: "already_initialized" } };
-      },
-    });
-    conflict.document.byId("bootstrap-token").value = "gitea-bootstrap-secret";
-    conflict.document.byId("bootstrap-form").dispatchEvent(new FakeEvent("submit"));
-    await conflict.settle();
-    expect(conflict.calls.filter((call) => call.method === "GET" && call.path === "/api/config")).toHaveLength(2);
-    expect(conflict.document.byId("bootstrap-result").textContent).toContain("Erreur 409");
-    setN8nTimeout(conflict, "8000");
-    conflict.document.byId("connectors-form").dispatchEvent(new FakeEvent("input"));
-    conflict.document.byId("connectors-form").dispatchEvent(new FakeEvent("submit"));
-    await conflict.settle();
-    expect(giteaSecretOf(lastConnectorsPut(conflict))).toBe("********");
-
-    // Cas 4 : le rechargement échoue → le patch local empêche un PUT avec secret null.
-    config = sansSecret();
-    let configReads = 0;
-    const reloadFailure = await openDashboard("/#/configuration", {
-      ...routes,
-      "GET /api/config": () => ++configReads === 1
-        ? { status: 200, body: { config } }
-        : { status: 429, body: { error: "too_many_requests" } },
-    });
-    reloadFailure.document.byId("bootstrap-token").value = "gitea-bootstrap-secret";
-    reloadFailure.document.byId("bootstrap-form").dispatchEvent(new FakeEvent("submit"));
-    await reloadFailure.settle();
-    expect(reloadFailure.document.byId("connectors-result").textContent).toContain("Rechargement après bootstrap : erreur 429");
-    expect(cardOf(reloadFailure, "gitea")?.querySelector("[data-secret-hint]")?.textContent).toContain("Secret configuré");
-    setN8nTimeout(reloadFailure, "9000");
-    reloadFailure.document.byId("connectors-form").dispatchEvent(new FakeEvent("input"));
-    reloadFailure.document.byId("connectors-form").dispatchEvent(new FakeEvent("submit"));
-    await reloadFailure.settle();
-    expect(giteaSecretOf(lastConnectorsPut(reloadFailure))).toBe("********");
-
-    // Cas 5 : sans configuration initiale, l'événement reste sans effet et sans appel supplémentaire.
-    const unloaded = await openDashboard("/#/configuration", {
-      "GET /api/config": () => ({ status: 503, body: { error: "unavailable" } }),
-      "POST /api/bootstrap/secret-gitea": () => ({ status: 201, body: { initialized: true } }),
-    });
-    unloaded.document.byId("connectors-form").dispatchEvent(new FakeEvent("input"));
-    unloaded.document.byId("bootstrap-token").value = "gitea-bootstrap-secret";
-    unloaded.document.byId("bootstrap-form").dispatchEvent(new FakeEvent("submit"));
-    await unloaded.settle();
-    expect(unloaded.calls.filter((call) => call.method === "GET" && call.path === "/api/config")).toHaveLength(1);
-    expect(unloaded.document.byId("bootstrap-result").textContent).toContain("Secret Gitea initialisé");
+    expect(browser.document.byId("section-configuration").querySelector("form")).toBeNull();
   });
 
   it("demande confirmation avant d'écraser les modifications d'une autre section", async () => {
-    const browser = await openDashboard("/#/configuration");
+    const browser = await openDashboard("/#/securite");
     browser.document.byId("mcpRateLimit").value = "30";
     browser.document.byId("config-form").dispatchEvent(new FakeEvent("input"));
-    browser.document.byId("giteaPort").value = "8443";
+    const card = browser.document.byId("connectors").querySelectorAll(".connector-card")[0];
+    const timeout = card?.querySelector('[data-field="timeoutMs"]');
+    if (!timeout) throw new Error("champ timeoutMs introuvable");
+    timeout.value = "6000";
     browser.window.confirmAnswer = false;
-    browser.document.byId("legacy-form").dispatchEvent(new FakeEvent("submit"));
+    browser.document.byId("connectors-form").dispatchEvent(new FakeEvent("submit"));
     await browser.settle();
     expect(puts(browser)).toHaveLength(0);
   });

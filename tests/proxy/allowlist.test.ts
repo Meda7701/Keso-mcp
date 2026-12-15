@@ -2,9 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { LookupAddress } from "node:dns";
 import {
   AllowlistViolationError,
+  connectorAllowlist,
   isBlockedIp,
-  loadConnectors,
-  loadProxyAllowlist,
   resolveTargetAddresses,
   resolveTargetUrl,
   validateConnector,
@@ -14,55 +13,44 @@ import {
   type ConnectorConfig,
 } from "../../src/proxy/allowlist.js";
 
-const defaultAllowlist = (): ProxyAllowlist => loadProxyAllowlist({});
+const baseConnector: ConnectorConfig = {
+  id: "forge",
+  scheme: "http",
+  host: "10.0.0.30",
+  port: 3000,
+  pathPatterns: ["/api/v1/"],
+  timeoutMs: 10_000,
+  maxBodyBytes: 10 * 1024 * 1024,
+  secret: null,
+};
 
-function allowlistFor(env: NodeJS.ProcessEnv): ProxyAllowlist {
-  return loadProxyAllowlist(env);
+function allowlistFor(overrides: Partial<ConnectorConfig>): ProxyAllowlist {
+  return connectorAllowlist({ ...baseConnector, ...overrides });
 }
 
-describe("loadProxyAllowlist", () => {
-  it("applique les défauts 10.0.0.30:3000 et ^/api/v1/", () => {
-    const allowlist = defaultAllowlist();
-    expect(allowlist.scheme).toBe("http");
-    expect(allowlist.host).toBe("10.0.0.30");
-    expect(allowlist.port).toBe(3000);
-    expect(allowlist.pathPatterns).toHaveLength(1);
-    expect(allowlist.pathPatterns[0]?.test("/api/v1/user")).toBe(true);
-    expect(allowlist.pathPatterns[0]?.test("/admin")).toBe(false);
-    expect(allowlist.timeoutMs).toBe(10_000);
-  });
+const defaultAllowlist = (): ProxyAllowlist => allowlistFor({});
 
-  it("lit hôte, port, schéma, chemins et timeout depuis l'environnement", () => {
-    const allowlist = allowlistFor({
-      KESO_GITEA_HOST: "Gitea.example.lan",
-      KESO_GITEA_PORT: "8443",
-      KESO_GITEA_SCHEME: "https",
-      KESO_PROXY_PATH_ALLOWLIST: "/api/v1/, ^/explore/[a-z]+$",
-      KESO_PROXY_TIMEOUT_MS: "5000",
-      KESO_PROXY_MAX_BODY_BYTES: "2048",
-    });
-    expect(allowlist.host).toBe("gitea.example.lan");
+describe("connectorAllowlist", () => {
+  it("compile un connecteur en cible exacte et préfixes de chemin", () => {
+    const allowlist = allowlistFor({ host: "Forge.Example.LAN", port: 8443, scheme: "https", pathPatterns: ["/api/v1/", "/explore/"] });
+    expect(allowlist.host).toBe("forge.example.lan");
     expect(allowlist.port).toBe(8443);
     expect(allowlist.scheme).toBe("https");
-    expect(allowlist.pathPatterns).toHaveLength(2);
     expect(allowlist.pathPatterns[0]?.test("/api/v1/repos")).toBe(true);
     expect(allowlist.pathPatterns[0]?.test("/other")).toBe(false);
     expect(allowlist.pathPatterns[1]?.test("/explore/abc")).toBe(true);
-    expect(allowlist.pathPatterns[1]?.test("/explore/ABC")).toBe(false);
-    expect(allowlist.timeoutMs).toBe(5000);
-    expect(allowlist.maxBodyBytes).toBe(2048);
+    expect(allowlist.timeoutMs).toBe(10_000);
   });
 
   it("rejette une configuration invalide (refus par défaut)", () => {
-    expect(() => allowlistFor({ KESO_GITEA_HOST: "http://10.0.0.30" })).toThrow(/KESO_GITEA_HOST/);
-    expect(() => allowlistFor({ KESO_GITEA_HOST: "gitea.lan:3000" })).toThrow(/KESO_GITEA_HOST/);
-    expect(() => allowlistFor({ KESO_GITEA_HOST: "" })).toThrow();
-    expect(() => allowlistFor({ KESO_GITEA_PORT: "abc" })).toThrow(/KESO_GITEA_PORT/);
-    expect(() => allowlistFor({ KESO_GITEA_PORT: "0" })).toThrow(/KESO_GITEA_PORT/);
-    expect(() => allowlistFor({ KESO_GITEA_PORT: "70000" })).toThrow(/KESO_GITEA_PORT/);
-    expect(() => allowlistFor({ KESO_GITEA_SCHEME: "ftp" })).toThrow(/KESO_GITEA_SCHEME/);
-    expect(() => allowlistFor({ KESO_PROXY_PATH_ALLOWLIST: "([invalid" })).toThrow(/KESO_PROXY_PATH_ALLOWLIST/);
-    expect(() => allowlistFor({ KESO_PROXY_TIMEOUT_MS: "-5" })).toThrow(/KESO_PROXY_TIMEOUT_MS/);
+    expect(() => allowlistFor({ host: "http://10.0.0.30" })).toThrow(/host/);
+    expect(() => allowlistFor({ host: "forge.lan:3000" })).toThrow(/host/);
+    expect(() => allowlistFor({ host: "" })).toThrow(/host/);
+    expect(() => allowlistFor({ port: 0 })).toThrow(/port/);
+    expect(() => allowlistFor({ port: 70_000 })).toThrow(/port/);
+    expect(() => allowlistFor({ scheme: "ftp" as ConnectorConfig["scheme"] })).toThrow(/scheme/);
+    expect(() => allowlistFor({ pathPatterns: ["api"] })).toThrow(/pathPatterns/);
+    expect(() => allowlistFor({ timeoutMs: -5 })).toThrow(/timeoutMs/);
   });
 });
 
@@ -91,21 +79,6 @@ describe("connecteurs multiples", () => {
       secret: "n8n-secret",
     },
   ];
-
-  it("migre les variables Gitea vers un connecteur canonique", () => {
-    expect(loadConnectors({
-      KESO_GITEA_HOST: "GITEA.INTERNAL",
-      KESO_GITEA_PORT: "8443",
-      KESO_GITEA_SCHEME: "https",
-      KESO_PROXY_PATH_ALLOWLIST: "/api/v1/",
-      KESO_GITEA_TOKEN: "long-secret",
-    })).toEqual([expect.objectContaining({
-      id: "gitea",
-      host: "gitea.internal",
-      port: 8443,
-      secret: "long-secret",
-    })]);
-  });
 
   it("valide strictement les variantes Bearer et Basic", () => {
     const base = connectors[0];
@@ -215,7 +188,7 @@ describe("validatePath / resolveTargetUrl", () => {
   });
 
   it("accepte plusieurs préfixes de chemins configurés", () => {
-    const custom = allowlistFor({ KESO_PROXY_PATH_ALLOWLIST: "/api/v1/, /public/" });
+    const custom = allowlistFor({ pathPatterns: ["/api/v1/", "/public/"] });
     expect(resolveTargetUrl(custom, "/public/health").href).toBe("http://10.0.0.30:3000/public/health");
     expect(() => resolveTargetUrl(custom, "/private/x")).toThrow(AllowlistViolationError);
   });
@@ -277,7 +250,7 @@ describe("resolveTargetAddresses (anti-SSRF)", () => {
   });
 
   it("admet la cible allowlistée résolue en IP privée (homelab)", async () => {
-    const nameAllowlist = allowlistFor({ KESO_GITEA_HOST: "gitea.example.lan" });
+    const nameAllowlist = allowlistFor({ host: "gitea.example.lan" });
     const addresses = await resolveTargetAddresses(nameAllowlist, "gitea.example.lan", lookupReturning(["10.0.0.30"]));
     expect(addresses).toEqual(["10.0.0.30"]);
   });

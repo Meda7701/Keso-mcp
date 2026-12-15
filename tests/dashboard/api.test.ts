@@ -8,9 +8,8 @@ import { loadDashboardAuth } from "../../src/dashboard/auth/index.js";
 import { CloudflareAccessAuthenticator } from "../../src/dashboard/auth/cloudflare-access.js";
 import { CONFIG_WRITE_SCOPE, DynamicConfigCache, MASKED_SECRET } from "../../src/dashboard/config.js";
 import { scopeForToolId } from "../../src/mcp/registry.js";
-import { loadProxyAllowlist } from "../../src/proxy/allowlist.js";
 import type { ProxyContext } from "../../src/proxy/client.js";
-import { connectorSecretContext, decryptSecret, encryptSecret, GITEA_SECRET_CONTEXT } from "../../src/security/crypto.js";
+import { connectorSecretContext, decryptSecret, encryptSecret } from "../../src/security/crypto.js";
 import { hasScope, validateToken } from "../../src/security/tokens.js";
 import { createKesoServer } from "../../src/server/http.js";
 
@@ -160,6 +159,14 @@ afterEach(async () => {
   }
 });
 
+/** Connecteur sans secret, sous la forme enregistrée en base (`connectors`). */
+function storedConnector(id: string): Record<string, unknown> {
+  return {
+    id, scheme: "https", host: `${id}.example.test`, port: 443, pathPatterns: ["/api/v1/"],
+    timeoutMs: 10_000, maxBodyBytes: 4096, authType: "bearer", username: null, secret: null,
+  };
+}
+
 async function createFixture(): Promise<{ baseUrl: string; db: Db; audit: AuditRow[]; tokens: TokenRow[]; config: Map<string, unknown>; masterKey: Buffer; headers: Record<string, string>; userHeaders: Record<string, string>; dynamicConfig: DynamicConfigCache }> {
   const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const kid = "test-key";
@@ -182,13 +189,11 @@ async function createFixture(): Promise<{ baseUrl: string; db: Db; audit: AuditR
     KESO_GITEA_PORT: "3000",
     KESO_PROXY_PATH_ALLOWLIST: "/api/v1/,/healthz",
   };
-  const allowlist = loadProxyAllowlist(env);
-  const proxy: ProxyContext = { db, masterKey, allowlist };
+  const proxy: ProxyContext = { db, masterKey };
   const dynamicConfig = new DynamicConfigCache({
     db,
     masterKey,
     env,
-    initialProxyAllowlist: allowlist,
     initialDashboardAuth: authenticator,
   });
   const server = createKesoServer({ db, proxy, dashboardAuth: authenticator, dynamicConfig });
@@ -384,7 +389,7 @@ describe("dashboard API protégée par le provider configuré", () => {
     const create = await fetch(`${baseUrl}/api/tokens`, {
       method: "POST",
       headers: { ...headers, "content-type": "application/json" },
-      body: JSON.stringify({ name: "CI", scopes: [scopeForToolId("gitea.user.get")] }),
+      body: JSON.stringify({ name: "CI", scopes: [scopeForToolId("connector.gitea.call")] }),
     });
     expect(create.status).toBe(201);
     const created = await create.json() as { token: { id: string; token: string; scopes: string[] } };
@@ -405,8 +410,8 @@ describe("dashboard API protégée par le provider configuré", () => {
 
   it("modifie les scopes des jetons actifs et ne supprime que les jetons révoqués", async () => {
     const { baseUrl, db, headers, tokens, audit } = await createFixture();
-    const oldScope = scopeForToolId("gitea.user.get");
-    const newScope = scopeForToolId("gitea.repos.list");
+    const oldScope = scopeForToolId("connector.gitea.call");
+    const newScope = CONFIG_WRITE_SCOPE;
     const createToken = async (name: string): Promise<{ id: string; token: string }> => {
       const response = await fetch(`${baseUrl}/api/tokens`, {
         method: "POST",
@@ -462,16 +467,31 @@ describe("dashboard API protégée par le provider configuré", () => {
     expect(audit.every((entry) => !JSON.stringify(entry).includes(active.token))).toBe(true);
   });
 
-  it("renvoie et vérifie la chaîne d'audit, ainsi que la configuration proxy sans secret", async () => {
+  it("renvoie et vérifie la chaîne d'audit, et liste les outils des connecteurs configurés", async () => {
     const { baseUrl, headers } = await createFixture();
     const tools = await fetch(`${baseUrl}/api/tools`, { headers });
     expect(tools.status).toBe(200);
+    expect(JSON.stringify(await tools.json())).toContain("gitea.call");
     const audit = await fetch(`${baseUrl}/api/audit`, { headers });
     const auditBody = await audit.json() as { verification: { valid: boolean }; entries: unknown[] };
     expect(auditBody.verification.valid).toBe(true);
     expect(auditBody.entries.length).toBeGreaterThan(0);
+  });
+
+  it("ne propose plus les routes réservées à un seul service", async () => {
+    const { baseUrl, headers } = await createFixture();
     const proxy = await fetch(`${baseUrl}/api/config/proxy`, { headers });
-    expect(await proxy.json()).toMatchObject({ proxy: { host: "gitea.example.test", port: 3000 } });
+    expect(proxy.status).toBe(404);
+    const bootstrap = await fetch(`${baseUrl}/api/bootstrap/secret-gitea`, {
+      method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify({ token: "x" }),
+    });
+    expect(bootstrap.status).toBe(404);
+    const flat = await fetch(`${baseUrl}/api/config`, {
+      method: "PUT", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify({ giteaHost: "x.example.test" }),
+    });
+    expect(flat.status).toBe(400);
+    const config = await (await fetch(`${baseUrl}/api/config`, { headers })).json() as { config: Record<string, unknown> };
+    expect(Object.keys(config.config).filter((key) => key.startsWith("gitea"))).toEqual([]);
   });
 
   it("borne l'audit récent et renvoie les entrées les plus récentes d'abord", async () => {
@@ -489,135 +509,34 @@ describe("dashboard API protégée par le provider configuré", () => {
     expect(await invalid.json()).toEqual({ error: "invalid_audit_limit" });
   });
 
-  it("chiffre le bootstrap Gitea et refuse toute seconde initialisation", async () => {
-    const { baseUrl, headers, config, masterKey, audit } = await createFixture();
-    const secret = "gitea-admin-secret";
-    const first = await fetch(`${baseUrl}/api/bootstrap/secret-gitea`, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify({ token: secret }) });
-    expect(first.status).toBe(201);
-    const stored = config.get("gitea_token") as { encrypted?: string } | undefined;
-    expect(stored?.encrypted).toBeDefined();
-    expect(JSON.stringify(stored)).not.toContain(secret);
-    expect(decryptSecret(stored?.encrypted ?? "", masterKey, GITEA_SECRET_CONTEXT)).toBe(secret);
-    const second = await fetch(`${baseUrl}/api/bootstrap/secret-gitea`, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify({ token: "other" }) });
-    expect(second.status).toBe(409);
-    expect(audit.some((entry) => entry.action === "dashboard.gitea_bootstrapped")).toBe(true);
-  });
-
-  it("réserve le bootstrap du secret Gitea au rôle admin, sur les deux chemins d'écriture", async () => {
-    const post = (baseUrl: string, hdrs: Record<string, string>, token: unknown) => fetch(`${baseUrl}/api/bootstrap/secret-gitea`, {
-      method: "POST",
-      headers: { ...hdrs, "content-type": "application/json" },
-      body: JSON.stringify({ token }),
-    });
-
-    // Chemin dynamicConfig : non-admin → 403 + audit requires_admin, aucune écriture.
-    const dyn = await createFixture();
-    const dynRefused = await post(dyn.baseUrl, dyn.userHeaders, "user-supplied-secret");
-    expect(dynRefused.status).toBe(403);
-    expect(await dynRefused.json()).toEqual({ error: "forbidden" });
-    expect(dyn.config.has("gitea_token")).toBe(false);
-    expect((await dyn.dynamicConfig.getPublic()).giteaToken).toBeNull();
-    const dynRefusal = dyn.audit.find((entry) => entry.action === "dashboard.gitea_bootstrap_refused" && (entry.payload as { reason?: string }).reason === "requires_admin");
-    expect(dynRefusal).toBeDefined();
-    expect(JSON.stringify(dynRefusal?.payload)).not.toContain("user-supplied-secret");
-    expect(dyn.audit.some((entry) => entry.action === "dashboard.gitea_bootstrapped")).toBe(false);
-    // Admin : 400 inchangé sur requête invalide, puis 201, puis 409.
-    const dynInvalid = await post(dyn.baseUrl, dyn.headers, "");
-    expect(dynInvalid.status).toBe(400);
-    expect(await dynInvalid.json()).toEqual({ error: "invalid_bootstrap_request" });
-    expect(dyn.config.has("gitea_token")).toBe(false);
-    const dynFirst = await post(dyn.baseUrl, dyn.headers, "admin-secret");
-    expect(dynFirst.status).toBe(201);
-    expect((await dyn.dynamicConfig.getPublic()).giteaToken).toBe(MASKED_SECRET);
-    const dynSecond = await post(dyn.baseUrl, dyn.headers, "other");
-    expect(dynSecond.status).toBe(409);
-    expect(await dynSecond.json()).toEqual({ error: "gitea_secret_already_initialized" });
-
-    // Chemin legacy (sans dynamicConfig) : non-admin → 403 + audit, aucune écriture ;
-    // admin → 201 avec secret chiffré en table config, puis 409.
-    const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-    const kid = "test-key";
-    const issuer = "https://team.cloudflareaccess.com";
-    const audience = "dashboard-audience";
-    const authenticator = new CloudflareAccessAuthenticator(
-      { issuer, audience, jwksUrl: "https://jwks.invalid/certs", allowedEmails: new Set(["admin@example.test", "user@example.test"]), adminEmails: new Set(["admin@example.test"]) },
-      () => Promise.resolve({ ok: true, json: () => Promise.resolve({ keys: [{ ...publicKey.export({ format: "jwk" }), kid, alg: "RS256" }] }) }),
-    );
-    const { db, audit, config } = createDashboardDb();
-    const masterKey = randomBytes(32);
-    const env = {
-      KESO_DASHBOARD_AUTH: "cloudflare-access",
-      KESO_CF_ACCESS_TEAM_DOMAIN: "team",
-      KESO_CF_ACCESS_AUD: audience,
-      KESO_CF_ALLOWED_EMAILS: "admin@example.test,user@example.test",
-      KESO_DASHBOARD_ADMIN_EMAILS: "admin@example.test",
-      KESO_GITEA_HOST: "gitea.example.test",
-      KESO_GITEA_PORT: "3000",
-      KESO_PROXY_PATH_ALLOWLIST: "/api/v1/,/healthz",
-    };
-    const legacyProxy: ProxyContext = { db, masterKey, allowlist: loadProxyAllowlist(env) };
-    const legacyServer = createKesoServer({ db, proxy: legacyProxy, dashboardAuth: authenticator });
-    servers.push(legacyServer);
-    await new Promise<void>((resolve) => legacyServer.listen(0, "127.0.0.1", resolve));
-    const address = legacyServer.address();
-    if (address === null || typeof address === "string") throw new Error("server has no TCP address");
-    const legacyBase = `http://127.0.0.1:${address.port}`;
-    const adminHeaders = {
-      "cf-access-authenticated-user-email": "admin@example.test",
-      "cf-access-jwt-assertion": makeJwt(privateKey, kid, issuer, audience, "admin@example.test"),
-    };
-    const userHeaders = {
-      "cf-access-authenticated-user-email": "user@example.test",
-      "cf-access-jwt-assertion": makeJwt(privateKey, kid, issuer, audience, "user@example.test"),
-    };
-
-    const legacyRefused = await post(legacyBase, userHeaders, "legacy-user-secret");
-    expect(legacyRefused.status).toBe(403);
-    expect(await legacyRefused.json()).toEqual({ error: "forbidden" });
-    expect(config.has("gitea_token")).toBe(false);
-    expect(audit.some((entry) => entry.action === "dashboard.gitea_bootstrap_refused" && (entry.payload as { reason?: string }).reason === "requires_admin")).toBe(true);
-    expect(audit.some((entry) => entry.action === "dashboard.gitea_bootstrapped")).toBe(false);
-
-    const legacyInvalid = await post(legacyBase, adminHeaders, "");
-    expect(legacyInvalid.status).toBe(400);
-    expect(await legacyInvalid.json()).toEqual({ error: "invalid_bootstrap_request" });
-    expect(config.has("gitea_token")).toBe(false);
-    const legacyFirst = await post(legacyBase, adminHeaders, "legacy-admin-secret");
-    expect(legacyFirst.status).toBe(201);
-    const stored = config.get("gitea_token") as { encrypted?: string } | undefined;
-    expect(stored?.encrypted).toBeDefined();
-    expect(JSON.stringify(stored)).not.toContain("legacy-admin-secret");
-    expect(decryptSecret(stored?.encrypted ?? "", masterKey, GITEA_SECRET_CONTEXT)).toBe("legacy-admin-secret");
-    const legacySecond = await post(legacyBase, adminHeaders, "other");
-    expect(legacySecond.status).toBe(409);
-    expect(await legacySecond.json()).toEqual({ error: "gitea_secret_already_initialized" });
-    expect(audit.some((entry) => entry.action === "dashboard.gitea_bootstrapped")).toBe(true);
-  });
-
   it("masque tous les secrets de la configuration effective", async () => {
     const { baseUrl, headers } = await createFixture();
     const secret = "a-new-proxy-shared-secret-with-32-characters";
-    const giteaToken = "gitea-secret-never-returned";
+    const connectorSecret = "connector-secret-never-returned";
+    const connectors = [{
+      id: "gitea", scheme: "http", host: "gitea.example.test", port: 3000, pathPatterns: ["/api/v1/"],
+      timeoutMs: 10_000, maxBodyBytes: 10 * 1024 * 1024, auth: { type: "bearer", secret: connectorSecret },
+    }];
     const update = await fetch(`${baseUrl}/api/config`, {
       method: "PUT",
       headers: { ...headers, "content-type": "application/json" },
-      body: JSON.stringify({ proxySharedSecret: secret, giteaToken }),
+      body: JSON.stringify({ proxySharedSecret: secret, connectors }),
     });
     expect(update.status).toBe(200);
     const updateText = await update.text();
     expect(updateText).not.toContain(secret);
-    expect(updateText).not.toContain(giteaToken);
+    expect(updateText).not.toContain(connectorSecret);
     expect(JSON.parse(updateText)).toMatchObject({
-      config: { proxySharedSecret: MASKED_SECRET, giteaToken: MASKED_SECRET },
-      audit: { action: "config.update", changedKeys: ["proxySharedSecret", "giteaToken"] },
+      config: { proxySharedSecret: MASKED_SECRET, connectors: [{ id: "gitea", auth: { secret: MASKED_SECRET } }] },
+      audit: { action: "config.update", changedKeys: ["proxySharedSecret", "connectors"] },
     });
     const get = await fetch(`${baseUrl}/api/config`, { headers });
     expect(get.status).toBe(200);
     const text = await get.text();
     expect(text).not.toContain(secret);
-    expect(text).not.toContain(giteaToken);
+    expect(text).not.toContain(connectorSecret);
     expect(JSON.parse(text)).toMatchObject({
-      config: { proxySharedSecret: MASKED_SECRET, giteaToken: MASKED_SECRET },
+      config: { proxySharedSecret: MASKED_SECRET, connectors: [{ id: "gitea", auth: { secret: MASKED_SECRET } }] },
     });
   });
 
@@ -628,7 +547,7 @@ describe("dashboard API protégée par le provider configuré", () => {
     config.set("gitea_port", 3443);
     config.set("gitea_scheme", "https");
     config.set("gitea_paths", ["/api/v1/"]);
-    config.set("gitea_token", { encrypted: encryptSecret(legacySecret, masterKey, GITEA_SECRET_CONTEXT) });
+    config.set("gitea_token", { encrypted: encryptSecret(legacySecret, masterKey, "config:gitea_token") });
 
     const migrated = await fetch(`${baseUrl}/api/config`, { headers });
     expect(migrated.status).toBe(200);
@@ -799,7 +718,6 @@ describe("dashboard API protégée par le provider configuré", () => {
       [{ ...valid, host: "https://gitea.internal" }],
       [{ ...valid, port: 0 }],
       [{ ...valid, pathPatterns: ["api/v1/"] }],
-      [{ ...valid, id: "n8n" }],
     ];
     for (const connectors of invalidSets) {
       const response = await fetch(`${baseUrl}/api/config`, {
@@ -810,6 +728,25 @@ describe("dashboard API protégée par le provider configuré", () => {
       expect(response.status).toBe(400);
       expect(await response.json()).toEqual({ error: "invalid_config" });
     }
+  });
+
+  it("n'exige aucun service en particulier : n'importe quel connecteur, ou aucun", async () => {
+    const { baseUrl, headers, config } = await createFixture();
+    const put = (connectors: unknown[]) => fetch(`${baseUrl}/api/config`, {
+      method: "PUT",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({ connectors }),
+    });
+    const n8n = { id: "n8n", scheme: "https", host: "n8n.internal", port: 443, pathPatterns: ["/webhook/"], timeoutMs: 5000, maxBodyBytes: 4096, secret: null };
+    const only = await put([n8n]);
+    expect(only.status).toBe(200);
+    expect(await only.json()).toMatchObject({ config: { connectors: [{ id: "n8n" }] } });
+    const none = await put([]);
+    expect(none.status).toBe(200);
+    expect(await none.json()).toMatchObject({ config: { connectors: [] } });
+    expect(config.get("connectors")).toEqual([]);
+    const tools = await (await fetch(`${baseUrl}/api/tools`, { headers })).json() as { tools: unknown[] };
+    expect(tools.tools).toEqual([]);
   });
 
   it("ignore au chargement un connecteur persisté invalide sans l'autoriser", async () => {
@@ -842,8 +779,6 @@ describe("dashboard API protégée par le provider configuré", () => {
       ] }),
     });
     expect(second.status).toBe(200);
-    const proxy = await fetch(`${baseUrl}/api/config/proxy`, { headers });
-    expect(await proxy.json()).toMatchObject({ proxy: { host: "gitea-two.internal" } });
     const current = await fetch(`${baseUrl}/api/config`, { headers });
     expect(await current.json()).toMatchObject({ config: { connectors: [{ host: "gitea-two.internal", auth: { type: "bearer", secret: MASKED_SECRET } }] } });
   });
@@ -867,10 +802,13 @@ describe("dashboard API protégée par le provider configuré", () => {
 
   it("persiste, rechiffre, audite sans secret et recharge proxy/CORS à chaud", async () => {
     const { baseUrl, headers, config, masterKey, audit } = await createFixture();
-    const giteaToken = "rotated-gitea-secret";
+    const connectorSecret = "rotated-connector-secret";
+    const connector = (host: string, secret: string) => ({
+      id: "forge", scheme: "https", host, port: 443, pathPatterns: ["/api/v1/"],
+      timeoutMs: 10_000, maxBodyBytes: 4096, auth: { type: "bearer", secret },
+    });
     const body = {
-      giteaToken,
-      giteaHost: "gitea-new.example.test",
+      connectors: [connector("forge-new.example.test", connectorSecret)],
       corsAllowedOrigin: "https://dashboard.example.test",
     };
     const first = await fetch(`${baseUrl}/api/config`, {
@@ -880,34 +818,32 @@ describe("dashboard API protégée par le provider configuré", () => {
     });
     expect(first.status).toBe(200);
     expect(await first.json()).toMatchObject({
-      audit: { action: "config.update", changedKeys: ["giteaToken", "giteaHost", "corsAllowedOrigin"] },
+      audit: { action: "config.update", changedKeys: ["connectors", "corsAllowedOrigin"] },
     });
-    const firstStored = config.get("gitea_token") as { encrypted: string };
-    expect(decryptSecret(firstStored.encrypted, masterKey, GITEA_SECRET_CONTEXT)).toBe(giteaToken);
+    const storedSecret = () => (config.get("connectors") as Array<{ secret: { encrypted: string } }>)[0]?.secret.encrypted ?? "";
+    const firstStored = storedSecret();
+    expect(decryptSecret(firstStored, masterKey, connectorSecretContext("forge"))).toBe(connectorSecret);
 
     const second = await fetch(`${baseUrl}/api/config`, {
       method: "PUT",
       headers: { ...headers, "content-type": "application/json" },
-      body: JSON.stringify({ giteaToken }),
+      body: JSON.stringify({ connectors: [connector("forge-new.example.test", connectorSecret)] }),
     });
     expect(second.status).toBe(200);
-    const secondStored = config.get("gitea_token") as { encrypted: string };
-    expect(secondStored.encrypted).not.toBe(firstStored.encrypted);
-    expect(decryptSecret(secondStored.encrypted, masterKey, GITEA_SECRET_CONTEXT)).toBe(giteaToken);
+    expect(storedSecret()).not.toBe(firstStored);
+    expect(decryptSecret(storedSecret(), masterKey, connectorSecretContext("forge"))).toBe(connectorSecret);
 
     const configAudits = audit.filter((entry) => entry.action === "config.update");
     expect(configAudits).toHaveLength(2);
     expect(configAudits.every((entry) => entry.tool_id === null)).toBe(true);
-    expect(JSON.stringify(configAudits)).not.toContain(giteaToken);
-    expect(configAudits[0]?.payload).toEqual({
-      changedKeys: ["giteaToken", "giteaHost", "corsAllowedOrigin"],
-    });
+    expect(JSON.stringify(configAudits)).not.toContain(connectorSecret);
+    expect(configAudits[0]?.payload).toEqual({ changedKeys: ["connectors", "corsAllowedOrigin"] });
 
-    const proxy = await fetch(`${baseUrl}/api/config/proxy`, {
+    const tools = await fetch(`${baseUrl}/api/tools`, {
       headers: { ...headers, origin: "https://dashboard.example.test" },
     });
-    expect(proxy.status).toBe(200);
-    expect(await proxy.json()).toMatchObject({ proxy: { host: "gitea-new.example.test" } });
+    expect(tools.status).toBe(200);
+    expect(JSON.stringify(await tools.json())).toContain("forge.call");
     const blockedOrigin = await fetch(`${baseUrl}/api/tools`, {
       headers: { ...headers, origin: "https://evil.example.test" },
     });
@@ -955,7 +891,7 @@ describe("dashboard API protégée par le provider configuré", () => {
       expect(response.status).toBe(201);
       return ((await response.json()) as { token: { token: string } }).token.token;
     };
-    const unscoped = await createTokenWithScopes([scopeForToolId("gitea.user.get")]);
+    const unscoped = await createTokenWithScopes([scopeForToolId("connector.gitea.call")]);
     const forbidden = await fetch(`${baseUrl}/api/config`, {
       headers: { authorization: `Bearer ${unscoped}` },
     });
@@ -975,7 +911,9 @@ describe("dashboard API protégée par le provider configuré", () => {
   });
 
   it("réserve l'émission de config:write aux sessions admin (POST/PATCH /api/tokens)", async () => {
-    const { baseUrl, headers, userHeaders, tokens, audit } = await createFixture();
+    const { baseUrl, headers, userHeaders, tokens, audit, config, dynamicConfig } = await createFixture();
+    config.set("connectors", [storedConnector("gitea"), storedConnector("forge")]);
+    dynamicConfig.invalidate();
 
     // Session non admin : authentifiée, mais sans le rôle admin ni la permission config:write.
     const me = await fetch(`${baseUrl}/api/me`, { headers: userHeaders });
@@ -996,7 +934,7 @@ describe("dashboard API protégée par le provider configuré", () => {
     expect(creationRefusal?.payload).toEqual({ reason: "config_write_requires_admin" });
 
     // Une session non admin gère toujours des jetons sans config:write.
-    const okScope = scopeForToolId("gitea.user.get");
+    const okScope = scopeForToolId("connector.gitea.call");
     const create = await fetch(`${baseUrl}/api/tokens`, {
       method: "POST",
       headers: { ...userHeaders, "content-type": "application/json" },
@@ -1018,7 +956,7 @@ describe("dashboard API protégée par le provider configuré", () => {
     expect(refusal?.payload).toEqual({ id: created.token.id, reason: "config_write_requires_admin" });
 
     // PATCH valide sans config:write → 200 ; scopes invalides → toujours 400.
-    const newScope = scopeForToolId("gitea.repos.list");
+    const newScope = scopeForToolId("connector.forge.call");
     const patch = await fetch(`${baseUrl}/api/tokens/${created.token.id}`, {
       method: "PATCH",
       headers: { ...userHeaders, "content-type": "application/json" },
@@ -1043,7 +981,7 @@ describe("dashboard API protégée par le provider configuré", () => {
 
   it("protège les jetons admin contre toute mutation par une session non admin", async () => {
     const { baseUrl, headers, userHeaders, tokens, audit } = await createFixture();
-    const regularScope = scopeForToolId("gitea.user.get");
+    const regularScope = scopeForToolId("connector.gitea.call");
     const create = async (name: string, scopes: string[], requestHeaders = headers): Promise<string> => {
       const response = await fetch(`${baseUrl}/api/tokens`, {
         method: "POST",
@@ -1172,10 +1110,9 @@ describe("dashboard API protégée par le provider configuré", () => {
     };
     const { db, audit, tokens, config } = createDashboardDb();
     const masterKey = randomBytes(32);
-    const allowlist = loadProxyAllowlist(proxyEnv);
-    const proxy: ProxyContext = { db, masterKey, allowlist };
+    const proxy: ProxyContext = { db, masterKey };
     const dashboardAuth = loadDashboardAuth(proxyEnv);
-    const dynamicConfig = new DynamicConfigCache({ db, masterKey, env: proxyEnv, initialProxyAllowlist: allowlist, initialDashboardAuth: dashboardAuth });
+    const dynamicConfig = new DynamicConfigCache({ db, masterKey, env: proxyEnv, initialDashboardAuth: dashboardAuth });
     const server = createKesoServer({ db, proxy, dashboardAuth, dynamicConfig });
     servers.push(server);
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -1228,11 +1165,7 @@ describe("dashboard API protégée par le provider configuré", () => {
     const tokens = await postMalformed("/api/tokens");
     expect(tokens.status).toBe(400);
     expect(await tokens.json()).toEqual({ error: "invalid_json" });
-    const bootstrap = await postMalformed("/api/bootstrap/secret-gitea");
-    expect(bootstrap.status).toBe(400);
-    expect(await bootstrap.json()).toEqual({ error: "invalid_json" });
     expect(audit.some((entry) => entry.action === "dashboard.token_creation_refused" && (entry.payload as { reason?: string }).reason === "invalid_json")).toBe(true);
-    expect(audit.some((entry) => entry.action === "dashboard.gitea_bootstrap_refused" && (entry.payload as { reason?: string }).reason === "invalid_json")).toBe(true);
   });
 });
 
@@ -1298,6 +1231,7 @@ describe("operation configuration", () => {
     const stored = config.get("connectors") as Record<string, unknown>[];
     stored[0]!.operations = [{ ...operation, path: "/../secret" }];
     dynamicConfig.invalidate();
-    await expect(dynamicConfig.get()).rejects.toThrow();
+    // Un connecteur stocké invalide est écarté : il ne devient jamais une sortie réseau.
+    expect((await dynamicConfig.get()).connectors).toEqual([]);
   });
 });

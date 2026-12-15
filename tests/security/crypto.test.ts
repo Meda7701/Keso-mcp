@@ -1,7 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
-  GITEA_SECRET_CONTEXT,
   MASTER_KEY_BYTES,
   decryptSecret,
   decryptSecretWithEnv,
@@ -10,7 +9,7 @@ import {
   loadMasterKey,
 } from "../../src/security/crypto.js";
 
-const CONTEXT = GITEA_SECRET_CONTEXT;
+const CONTEXT = "config:connector.test.secret";
 
 function testKey(): Buffer {
   return randomBytes(MASTER_KEY_BYTES);

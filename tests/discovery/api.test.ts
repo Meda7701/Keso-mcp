@@ -1,7 +1,7 @@
 import type { Server } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Db } from "../../src/db/client.js";
-import { connectorAllowlist, type ConnectorConfig } from "../../src/proxy/allowlist.js";
+import type { ConnectorConfig } from "../../src/proxy/allowlist.js";
 import { append } from "../../src/security/audit.js";
 import type * as AuditModule from "../../src/security/audit.js";
 import { createKesoServer } from "../../src/server/http.js";
@@ -20,7 +20,7 @@ async function fixture() {
   const query = vi.fn().mockRejectedValue(new Error("No database writes expected"));
   const db = { query } as unknown as Db;
   const server = createKesoServer({ db,
-    proxy: { db, masterKey: Buffer.alloc(32), connectors: [connector], allowlist: connectorAllowlist(connector) },
+    proxy: { db, masterKey: Buffer.alloc(32), connectors: [connector] },
     dashboardAuth: { authenticate: (request) => Promise.resolve(request.headers["x-session"] === undefined ? null : {
       name: "tester", provider: "test", roles: request.headers["x-session"] === "admin" ? ["admin"] : [],
     }) },

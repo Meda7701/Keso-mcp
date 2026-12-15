@@ -172,24 +172,8 @@ const auditPanel = panel(
 const configurationPanel = panel(
   "configuration",
   "Configuration",
-  intro("Anciennes clés plates de /api/config, conservées pour compatibilité. Pour gérer Gitea au quotidien, passez par Connecteurs."),
-  `<form id="legacy-form" class="config-form">
-<section class="block split" aria-labelledby="legacy-title"><div class="block-head"><div><h2 id="legacy-title">Clés gitea*</h2><p>Chaque clé modifiée met à jour le connecteur gitea.</p></div></div><div class="form-grid">
-<div class="field"><label for="giteaScheme">giteaScheme</label><select id="giteaScheme" name="giteaScheme" required><option value="http">http</option><option value="https">https</option></select></div>
-<div class="field"><label for="giteaHost">giteaHost</label><input id="giteaHost" name="giteaHost" required autocomplete="off"></div>
-<div class="field"><label for="giteaPort">giteaPort</label><input id="giteaPort" name="giteaPort" type="number" min="1" max="65535" required></div>
-<div class="field"><label for="giteaTimeoutMs">giteaTimeoutMs</label><input id="giteaTimeoutMs" name="giteaTimeoutMs" type="number" min="1" max="600000" required></div>
-<div class="field field-span-2"><label for="giteaPaths">giteaPaths</label><textarea id="giteaPaths" name="giteaPaths" required></textarea><span class="hint">Un préfixe commençant par / par ligne.</span></div>
-<div class="field"><label for="giteaMaxBodyBytes">giteaMaxBodyBytes</label><input id="giteaMaxBodyBytes" name="giteaMaxBodyBytes" type="number" min="1024" max="1073741824" required></div>
-</div></section>
-${saveBar("legacy-result", "apply-legacy", "Appliquer les clés")}
-</form>
-<section class="block split" id="bootstrap-card" aria-labelledby="bootstrap-title" hidden><div class="block-head"><div><h2 id="bootstrap-title">Premier secret Gitea</h2><p>Utilisable tant qu’aucun secret Gitea n’est configuré.</p></div></div>
-<form id="bootstrap-form" class="config-form"><div class="field"><label for="bootstrap-token">Secret Gitea</label><input id="bootstrap-token" name="token" type="password" maxlength="4096" autocomplete="new-password" required><span class="hint">Jamais réaffiché, ni écrit en clair dans le journal.</span></div>
-<div class="save-bar"><p id="bootstrap-result" class="notice" role="status" aria-live="polite" hidden></p><button id="apply-bootstrap" class="button primary" type="submit">Initialiser le secret Gitea</button></div></form></section>
-<section class="block" aria-labelledby="proxy-title"><div class="block-head"><div><h2 id="proxy-title">Destination Gitea autorisée</h2><p>Ce que le proxy laisse réellement sortir.</p></div><button id="refresh-proxy" class="button ghost" type="button">Actualiser</button></div>
-<dl id="proxy" class="definition-grid"><div><dt>État</dt><dd class="muted">Configuration non chargée</dd></div></dl><p id="proxy-status" class="sr-only" role="status" aria-live="polite"></p></section>
-<section class="block" aria-labelledby="flat-title"><div class="block-head"><div><h2 id="flat-title">Valeurs effectives</h2><p>Lecture seule, secrets masqués.</p></div></div>
+  intro("Valeurs effectives de la configuration, secrets masqués. Les services se gèrent dans Connecteurs."),
+  `<section class="block" aria-labelledby="flat-title"><div class="block-head"><div><h2 id="flat-title">Valeurs effectives</h2><p>Lecture seule, secrets masqués.</p></div></div>
 <div class="table-wrap"><table><thead><tr><th>Clé</th><th>Valeur</th></tr></thead><tbody id="flat-config"><tr><td colspan="2" class="empty-state">Chargement de la configuration…</td></tr></tbody></table></div></section>`,
 );
 

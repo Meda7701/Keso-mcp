@@ -49,7 +49,8 @@ export async function authenticate(deps: McpDeps, request: IncomingMessage): Pro
 
 /** Construit le serveur MCP de la requête, avec ses outils scopés par le jeton. */
 export function createMcpServer(deps: McpDeps, auth: ValidatedToken): McpServer {
-  const server = new McpServer({ name: MCP_SERVER_NAME, version: MCP_SERVER_VERSION });
+  // Capacité déclarée d'emblée : sans connecteur, tools/list répond une liste vide.
+  const server = new McpServer({ name: MCP_SERVER_NAME, version: MCP_SERVER_VERSION }, { capabilities: { tools: {} } });
   registerAllTools(server, deps, auth);
   return server;
 }

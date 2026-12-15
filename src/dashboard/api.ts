@@ -5,7 +5,6 @@ import { MAX_DOCUMENT_BYTES } from "../discovery/parse.js";
 import { listToolCatalog } from "../mcp/registry.js";
 import type { ProxyContext } from "../proxy/client.js";
 import { append, appendWithClient, fetchChain, verifyChainInDb } from "../security/audit.js";
-import { encryptSecret, GITEA_SECRET_CONTEXT } from "../security/crypto.js";
 import { createToken, normalizeScopes } from "../security/tokens.js";
 import type { AuthenticatedUser } from "./auth/types.js";
 import { isDashboardAsset, readDashboardAsset } from "./assets.js";
@@ -17,7 +16,6 @@ export const DASHBOARD_TOKEN_CREATED_ACTION = "dashboard.token_created";
 export const DASHBOARD_TOKEN_REVOKED_ACTION = "dashboard.token_revoked";
 export const DASHBOARD_TOKEN_UPDATED_ACTION = "dashboard.token_updated";
 export const DASHBOARD_TOKEN_DELETED_ACTION = "dashboard.token_deleted";
-export const DASHBOARD_GITEA_BOOTSTRAPPED_ACTION = "dashboard.gitea_bootstrapped";
 
 export interface DashboardDeps {
   db: Db;
@@ -174,11 +172,6 @@ export function dashboardPermissions(user: AuthenticatedUser | undefined): strin
     permissions.push("audit:read", CONFIG_WRITE_SCOPE);
   }
   return permissions;
-}
-
-async function isLegacyGiteaSecretConfigured(db: Db): Promise<boolean> {
-  const rows = await db.query<{ key: string }>("SELECT key FROM config WHERE key = $1", ["gitea_token"]);
-  return rows.length > 0;
 }
 
 /**
@@ -530,67 +523,6 @@ export async function handleDashboardRequest(
     } catch {
       sendJson(response, 400, { error: "invalid_config" });
     }
-    return;
-  }
-  if (request.method === "GET" && path === "/api/config/proxy") {
-    const { allowlist } = deps.proxy;
-    await append(deps.db, actor, "dashboard.proxy_config_read", null, {});
-    sendJson(response, 200, {
-      proxy: {
-        scheme: allowlist.scheme,
-        host: allowlist.host,
-        port: allowlist.port,
-        paths: allowlist.pathPatterns.map((pattern) => pattern.source),
-      },
-    });
-    return;
-  }
-  if (request.method === "POST" && path === "/api/bootstrap/secret-gitea") {
-    if (!isAdmin(user)) {
-      await append(deps.db, actor, "dashboard.gitea_bootstrap_refused", null, { reason: "requires_admin" });
-      sendJson(response, 403, { error: "forbidden" });
-      return;
-    }
-    let body: unknown;
-    try {
-      body = await readJson(request);
-    } catch (error) {
-      if (!(error instanceof Error && error.message === "invalid_json")) {
-        throw error;
-      }
-      await append(deps.db, actor, "dashboard.gitea_bootstrap_refused", null, { reason: "invalid_json" });
-      sendJson(response, 400, { error: "invalid_json" });
-      return;
-    }
-    if (!isRecord(body) || typeof body.token !== "string" || body.token.length === 0 || body.token.length > 4096) {
-      await append(deps.db, actor, "dashboard.gitea_bootstrap_refused", null, { reason: "invalid_request" });
-      sendJson(response, 400, { error: "invalid_bootstrap_request" });
-      return;
-    }
-    const alreadyConfigured = deps.dynamicConfig === undefined
-      ? await isLegacyGiteaSecretConfigured(deps.db)
-      : (await deps.dynamicConfig.getPublic()).giteaToken !== null;
-    if (alreadyConfigured) {
-      await append(deps.db, actor, "dashboard.gitea_bootstrap_refused", null, { reason: "already_initialized" });
-      sendJson(response, 409, { error: "gitea_secret_already_initialized" });
-      return;
-    }
-    if (deps.dynamicConfig !== undefined) {
-      await deps.dynamicConfig.update({ giteaToken: body.token }, actor);
-    } else {
-      const encrypted = encryptSecret(body.token, deps.proxy.masterKey, GITEA_SECRET_CONTEXT);
-      const rows = await deps.db.query<{ key: string }>(
-        "INSERT INTO config (key, value) VALUES ($1, $2::jsonb) ON CONFLICT (key) DO NOTHING RETURNING key",
-        ["gitea_token", JSON.stringify({ encrypted })],
-      );
-      if (rows.length === 0) {
-        await append(deps.db, actor, "dashboard.gitea_bootstrap_refused", null, { reason: "already_initialized" });
-        sendJson(response, 409, { error: "gitea_secret_already_initialized" });
-        return;
-      }
-    }
-    await append(deps.db, actor, DASHBOARD_GITEA_BOOTSTRAPPED_ACTION, null, {});
-    sendJson(response, 201, { initialized: true });
     return;
   }
   sendJson(response, 404, { error: "not_found" });

@@ -2,8 +2,8 @@ import { DASHBOARD_SECTIONS } from "./markup.js";
 import { reachFunction } from "./reach.js";
 
 /**
- * `/dashboard.js` : routeur, panneau de brassage, identité, jetons, audit et
- * allowlist. Enveloppé dans une IIFE : il partage la portée globale avec
+ * `/dashboard.js` : routeur, panneau de brassage, identité, jetons, audit.
+ * Enveloppé dans une IIFE : il partage la portée globale avec
  * `/config.js`, et les deux communiquent par événements `keso:*`.
  */
 export const dashboardScript = `
@@ -176,7 +176,6 @@ async function loadIdentity(){
   const {identity}=await requestJson('/api/me');
   sessionPermissions=identity.permissions||[];
   byId('sidebar-user').textContent=identity.email||identity.name;
-  byId('bootstrap-card').hidden=!sessionPermissions.includes('config:write');
   renderDefinitions(byId('identity'),[['Utilisateur',identity.name],['E-mail',identity.email||'—'],['Provider',identity.provider],['Acteur d’audit',identity.actor],['Rôles',chipList(identity.roles,'Aucun rôle')],['Scopes déclarés',chipList(identity.scopes,'Aucun scope déclaré')],['Permissions effectives',chipList(identity.permissions,'Aucune permission')]]);
 }
 function toggleDiscovery(){document.querySelectorAll('.discovery').forEach(section=>{section.hidden=!sessionPermissions.includes('config:write')})}
@@ -296,7 +295,7 @@ function editTokenScopes(token,cell,actions){
 }
 
 /* Audit */
-const ACTIONS={'mcp.tool_call':'Appel d’outil','mcp.tool_denied':'Appel refusé : droit manquant','mcp.auth_failed':'Connexion MCP refusée','proxy.call':'Requête vers un service','proxy.stream':'Flux vers un service','config.update':'Configuration modifiée','config.read':'Configuration consultée','connector.discovered':'Outils recherchés','connector.discovery_refused':'Recherche d’outils refusée','dashboard.access':'Page du dashboard ouverte','dashboard.audit_read':'Audit consulté','dashboard.identity_read':'Identité consultée','dashboard.proxy_config_read':'Destination Gitea consultée','dashboard.tokens_read':'Jetons consultés','dashboard.tools_read':'Outils consultés','dashboard.token_created':'Jeton créé','dashboard.token_revoked':'Jeton révoqué','dashboard.token_updated':'Droits d’un jeton modifiés','dashboard.token_deleted':'Jeton supprimé','dashboard.token_creation_refused':'Création de jeton refusée','dashboard.token_update_refused':'Modification de jeton refusée','dashboard.gitea_bootstrapped':'Secret Gitea initialisé','dashboard.gitea_bootstrap_refused':'Initialisation du secret Gitea refusée'};
+const ACTIONS={'mcp.tool_call':'Appel d’outil','mcp.tool_denied':'Appel refusé : droit manquant','mcp.auth_failed':'Connexion MCP refusée','proxy.call':'Requête vers un service','proxy.stream':'Flux vers un service','config.update':'Configuration modifiée','config.read':'Configuration consultée','connector.discovered':'Outils recherchés','connector.discovery_refused':'Recherche d’outils refusée','dashboard.access':'Page du dashboard ouverte','dashboard.audit_read':'Audit consulté','dashboard.identity_read':'Identité consultée','dashboard.proxy_config_read':'Destination Gitea consultée','dashboard.tokens_read':'Jetons consultés','dashboard.tools_read':'Outils consultés','dashboard.token_created':'Jeton créé','dashboard.token_revoked':'Jeton révoqué','dashboard.token_updated':'Droits d’un jeton modifiés','dashboard.token_deleted':'Jeton supprimé','dashboard.token_creation_refused':'Création de jeton refusée','dashboard.token_update_refused':'Modification de jeton refusée','dashboard.gitea_bootstrapped':'Premier secret initialisé (ancienne version)','dashboard.gitea_bootstrap_refused':'Premier secret refusé (ancienne version)'};
 function isRead(action){return action==='dashboard.access'||action==='config.read'||/^dashboard\\.\\w+_read$/.test(action)}
 function payloadSummary(payload){return Object.entries(payload||{}).filter(([,value])=>value===null||typeof value!=='object').map(([key,value])=>key+' : '+value).join(' · ')||'Voir'}
 function actorName(actor){const token=tokens.find(item=>item.id===actor||'token:'+item.id===actor);return token?{name:token.name,detail:'jeton'}:{name:actor||'—',detail:''}}
@@ -337,17 +336,11 @@ async function loadAudit(){
   auditEntries=body.entries;loaded.add('audit');renderAudit();
 }
 
-async function loadProxy(){
-  const {proxy}=await requestJson('/api/config/proxy');
-  renderDefinitions(byId('proxy'),[['Destination',proxy.scheme+'://'+proxy.host+':'+proxy.port],['Chemins autorisés',proxy.paths.join('\\n')||'Aucun']]);
-  byId('proxy-status').textContent='Configuration proxy chargée';loaded.add('configuration');
-}
 function refreshOnClick(id,load,label){byId(id).addEventListener('click',async event=>{const button=event.currentTarget;clearError();setBusy(button,true);try{await load()}catch(error){showError(error)}finally{setBusy(button,false,label)}})}
 
 document.addEventListener('keso:section',event=>{
   const section=event.detail.section;
   if(section==='audit'&&!loaded.has('audit'))loadAudit().catch(showError);
-  if(section==='configuration'&&!loaded.has('configuration'))loadProxy().catch(showError);
 });
 document.addEventListener('keso:config-updated',event=>{
   const {config,reason}=event.detail;
@@ -359,7 +352,6 @@ document.addEventListener('keso:config-updated',event=>{
   if(reason!=='update')return;
   loadScopes().catch(showError);
   if(loaded.has('audit'))loadAudit().catch(showError);
-  if(loaded.has('configuration'))loadProxy().catch(showError);
 });
 window.addEventListener('hashchange',()=>route(true));
 byId('nav-toggle').addEventListener('click',()=>setNavOpen(!byId('sidebar').classList.contains('is-open')));
@@ -383,22 +375,8 @@ byId('copy-token').addEventListener('click',async()=>{
   try{await navigator.clipboard.writeText(byId('new-token-value').textContent);byId('copy-status').textContent='Jeton copié dans le presse-papiers.'}
   catch{const range=document.createRange();range.selectNodeContents(byId('new-token-value'));const selection=window.getSelection();if(selection){selection.removeAllRanges();selection.addRange(range)}byId('copy-status').textContent='Copie automatique indisponible : le jeton est sélectionné.'}
 });
-byId('bootstrap-form').addEventListener('submit',async event=>{
-  event.preventDefault();clearError();
-  const button=byId('apply-bootstrap');const result=byId('bootstrap-result');
-  setBusy(button,true);result.hidden=true;
-  try{
-    await requestJson('/api/bootstrap/secret-gitea',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({token:byId('bootstrap-token').value})});
-    result.textContent='Secret Gitea initialisé (HTTP 201).';result.className='notice success';result.hidden=false;
-    byId('bootstrap-form').reset();document.dispatchEvent(new CustomEvent('keso:gitea-bootstrapped'));
-  }catch(error){
-    if(error.status===409)document.dispatchEvent(new CustomEvent('keso:gitea-bootstrapped'));
-    result.textContent='Erreur '+(error.status||'')+' : '+error.message;result.className='notice error';result.hidden=false;
-  }finally{setBusy(button,false,'Initialiser le secret Gitea')}
-});
 refreshOnClick('refresh-tokens',loadTokens,'Actualiser');
 refreshOnClick('refresh-audit',loadAudit,'Actualiser');
-refreshOnClick('refresh-proxy',loadProxy,'Actualiser');
 refreshOnClick('refresh-identity',loadIdentity,'Actualiser');
 document.addEventListener('keso:connector-added',toggleDiscovery);
 route(false);

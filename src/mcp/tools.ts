@@ -7,27 +7,14 @@ import type { Db } from "../db/client.js";
 import { forwardToConnector, type ProxyContext } from "../proxy/client.js";
 import { append } from "../security/audit.js";
 import { ScopeDeniedError, requireScope, type ValidatedToken } from "../security/tokens.js";
-import {
-  giteaBranchesListTool,
-  giteaIssuesCommentTool,
-  giteaIssuesCreateTool,
-  giteaIssuesListTool,
-  giteaOrgsListTool,
-  giteaPrsGetTool,
-  giteaPrsListTool,
-  giteaReposGetTool,
-  giteaReposListTool,
-  giteaUserGetTool,
-  connectorCallTool,
-  scopeForToolId,
-} from "./registry.js";
+import { connectorCallTool, scopeForToolId } from "./registry.js";
 
 /**
- * Outils MCP Gitea : chaque handler résout ses arguments validés par le schéma
- * zod, construit un chemin/query limités à une liste connue de paramètres,
- * puis appelle le proxy allowlisté (`forward`), unique point de sortie vers
- * Gitea. Avant toute requête réseau, le scope `tool:<tool_id>` du jeton est
- * exigé (REFUS PAR DÉFAUT) et chaque appel est audité.
+ * Outils MCP des connecteurs : chaque handler valide ses arguments avec le
+ * schéma zod, construit la requête, puis appelle le proxy allowlisté
+ * (`forwardToConnector`), unique point de sortie réseau. Avant toute requête,
+ * le scope `tool:<tool_id>` du jeton est exigé (REFUS PAR DÉFAUT) et chaque
+ * appel est audité.
  */
 
 export const MCP_TOOL_CALL_ACTION = "mcp.tool_call";
@@ -41,45 +28,17 @@ export interface ToolHandlerDeps {
   publicBaseUrl?: string;
 }
 
-/** Spécification d'un appel Gitea construit par un handler. */
-interface GiteaRequestSpec {
+/** Requête construite par un handler. */
+interface RequestSpec {
   method: string;
   path: string;
   body?: string;
 }
 
 interface ExecuteOptions {
+  /** Outil d'opération : pas de lien de téléchargement rejouable. */
   operation?: boolean;
   connectorId: string;
-  relayStatusAndBody?: boolean;
-}
-
-const GITEA_EXECUTE_OPTIONS: ExecuteOptions = { connectorId: "gitea" };
-
-/** Segment de chemin : charset restreint, jamais `.` ni `..` (défense en profondeur). */
-const PATH_SEGMENT_PATTERN = /^[A-Za-z0-9_.-]+$/;
-
-function segment(value: string, label: string): string {
-  if (!PATH_SEGMENT_PATTERN.test(value) || value === "." || value === "..") {
-    throw new Error(`invalid ${label}`);
-  }
-  return value;
-}
-
-/** Query string construite uniquement depuis les paramètres nommés fournis. */
-function queryString(params: Record<string, string | number | undefined>): string {
-  const search = new URLSearchParams();
-  for (const [key, value] of Object.entries(params)) {
-    if (value !== undefined) {
-      search.set(key, String(value));
-    }
-  }
-  const serialized = search.toString();
-  return serialized === "" ? "" : `?${serialized}`;
-}
-
-function repoPath(owner: string, repo: string): string {
-  return `/api/v1/repos/${segment(owner, "owner")}/${segment(repo, "repo")}`;
 }
 
 function textResult(text: string, isError = false): CallToolResult {
@@ -143,14 +102,15 @@ function statusAndBodyResult(
 /**
  * Exécute un outil : vérification du scope (refus par défaut) avant toute
  * requête réseau, appel via le proxy, puis audit du résultat. Les erreurs
- * externes restent génériques (ni secret, ni corps Gitea, ni politique).
+ * réseau restent génériques (ni secret, ni politique) ; une réponse du service
+ * est relayée sous la forme `{ status, body }`.
  */
 async function executeTool(
   deps: ToolHandlerDeps,
   auth: ValidatedToken,
   toolId: string,
-  build: () => GiteaRequestSpec,
-  options: ExecuteOptions = GITEA_EXECUTE_OPTIONS,
+  build: () => RequestSpec,
+  options: ExecuteOptions,
 ): Promise<CallToolResult> {
   const scope = scopeForToolId(toolId);
   try {
@@ -162,7 +122,7 @@ async function executeTool(
     }
     throw error;
   }
-  let spec: GiteaRequestSpec;
+  let spec: RequestSpec;
   try {
     spec = build();
   } catch {
@@ -188,23 +148,17 @@ async function executeTool(
       ok,
       status: response.status,
     });
-    if (options.relayStatusAndBody === true) {
-      return statusAndBodyResult(
-        response.status,
-        response.headers,
-        response.body,
-        !ok,
-        options.connectorId,
-        spec.method,
-        spec.path,
-        deps.publicBaseUrl ?? "http://localhost",
-        options.operation !== true,
-      );
-    }
-    if (!ok) {
-      return textResult(`gitea_error_${response.status}`, true);
-    }
-    return textResult(response.body.toString("utf8"));
+    return statusAndBodyResult(
+      response.status,
+      response.headers,
+      response.body,
+      !ok,
+      options.connectorId,
+      spec.method,
+      spec.path,
+      deps.publicBaseUrl ?? "http://localhost",
+      options.operation !== true,
+    );
   } catch {
     await append(deps.db, auth.id, MCP_TOOL_CALL_ACTION, toolId, {
       connectorId: options.connectorId,
@@ -215,121 +169,8 @@ async function executeTool(
   }
 }
 
-/** Enregistre les outils Gitea historiques et un outil par connecteur actif. */
+/** Enregistre, pour chaque connecteur actif, son outil générique et ses opérations cochées. */
 export function registerAllTools(server: McpServer, deps: ToolHandlerDeps, auth: ValidatedToken): void {
-  server.registerTool(
-    giteaUserGetTool.toolId,
-    { description: giteaUserGetTool.description, inputSchema: giteaUserGetTool.inputSchema },
-    () =>
-      executeTool(deps, auth, giteaUserGetTool.toolId, () => ({
-        method: "GET",
-        path: "/api/v1/user",
-      })),
-  );
-
-  server.registerTool(
-    giteaOrgsListTool.toolId,
-    { description: giteaOrgsListTool.description, inputSchema: giteaOrgsListTool.inputSchema },
-    (args) =>
-      executeTool(deps, auth, giteaOrgsListTool.toolId, () => ({
-        method: "GET",
-        path: `/api/v1/user/orgs${queryString({ page: args.page, limit: args.limit })}`,
-      })),
-  );
-
-  server.registerTool(
-    giteaReposListTool.toolId,
-    { description: giteaReposListTool.description, inputSchema: giteaReposListTool.inputSchema },
-    (args) =>
-      executeTool(deps, auth, giteaReposListTool.toolId, () => ({
-        method: "GET",
-        path: `/api/v1/user/repos${queryString({ page: args.page, limit: args.limit })}`,
-      })),
-  );
-
-  server.registerTool(
-    giteaReposGetTool.toolId,
-    { description: giteaReposGetTool.description, inputSchema: giteaReposGetTool.inputSchema },
-    (args) =>
-      executeTool(deps, auth, giteaReposGetTool.toolId, () => ({
-        method: "GET",
-        path: repoPath(args.owner, args.repo),
-      })),
-  );
-
-  server.registerTool(
-    giteaBranchesListTool.toolId,
-    { description: giteaBranchesListTool.description, inputSchema: giteaBranchesListTool.inputSchema },
-    (args) =>
-      executeTool(deps, auth, giteaBranchesListTool.toolId, () => ({
-        method: "GET",
-        path: `${repoPath(args.owner, args.repo)}/branches${queryString({ page: args.page, limit: args.limit })}`,
-      })),
-  );
-
-  server.registerTool(
-    giteaIssuesListTool.toolId,
-    { description: giteaIssuesListTool.description, inputSchema: giteaIssuesListTool.inputSchema },
-    (args) =>
-      executeTool(deps, auth, giteaIssuesListTool.toolId, () => ({
-        method: "GET",
-        path: `${repoPath(args.owner, args.repo)}/issues${queryString({
-          state: args.state,
-          page: args.page,
-          limit: args.limit,
-        })}`,
-      })),
-  );
-
-  server.registerTool(
-    giteaIssuesCreateTool.toolId,
-    { description: giteaIssuesCreateTool.description, inputSchema: giteaIssuesCreateTool.inputSchema },
-    (args) =>
-      executeTool(deps, auth, giteaIssuesCreateTool.toolId, () => ({
-        method: "POST",
-        path: `${repoPath(args.owner, args.repo)}/issues`,
-        body: JSON.stringify({
-          title: args.title,
-          ...(args.body !== undefined ? { body: args.body } : {}),
-        }),
-      })),
-  );
-
-  server.registerTool(
-    giteaIssuesCommentTool.toolId,
-    { description: giteaIssuesCommentTool.description, inputSchema: giteaIssuesCommentTool.inputSchema },
-    (args) =>
-      executeTool(deps, auth, giteaIssuesCommentTool.toolId, () => ({
-        method: "POST",
-        path: `${repoPath(args.owner, args.repo)}/issues/${args.index}/comments`,
-        body: JSON.stringify({ body: args.body }),
-      })),
-  );
-
-  server.registerTool(
-    giteaPrsListTool.toolId,
-    { description: giteaPrsListTool.description, inputSchema: giteaPrsListTool.inputSchema },
-    (args) =>
-      executeTool(deps, auth, giteaPrsListTool.toolId, () => ({
-        method: "GET",
-        path: `${repoPath(args.owner, args.repo)}/pulls${queryString({
-          state: args.state,
-          page: args.page,
-          limit: args.limit,
-        })}`,
-      })),
-  );
-
-  server.registerTool(
-    giteaPrsGetTool.toolId,
-    { description: giteaPrsGetTool.description, inputSchema: giteaPrsGetTool.inputSchema },
-    (args) =>
-      executeTool(deps, auth, giteaPrsGetTool.toolId, () => ({
-        method: "GET",
-        path: `${repoPath(args.owner, args.repo)}/pulls/${args.index}`,
-      })),
-  );
-
   // Une requête MCP voit un instantané de la configuration effective. Le
   // serveur est recréé à chaque requête HTTP, donc tools/list reflète dès la
   // requête suivante tout ajout ou retrait de connecteur.
@@ -339,7 +180,7 @@ export function registerAllTools(server: McpServer, deps: ToolHandlerDeps, auth:
       server.registerTool(operation.name,
         { title: operation.name, description: operation.description, inputSchema: z.object(operation.inputSchema).strict() },
         (args) => executeTool(deps, auth, operation.toolId, () => operation.build(args),
-          { connectorId: connector.id, relayStatusAndBody: true, operation: true }));
+          { connectorId: connector.id, operation: true }));
     }
     const tool = connectorCallTool(connector);
     server.registerTool(
@@ -356,7 +197,7 @@ export function registerAllTools(server: McpServer, deps: ToolHandlerDeps, auth:
             ? { body: typeof args.body === "string" ? args.body : JSON.stringify(args.body) }
             : {}),
         }),
-        { connectorId: connector.id, relayStatusAndBody: true },
+        { connectorId: connector.id },
       ),
     );
   }

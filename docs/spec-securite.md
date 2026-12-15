@@ -37,8 +37,9 @@ autorisé est repris tel quel dans l'événement d'audit.
 Pour chaque connecteur actif, le nom MCP `<id>.call` est résolu vers le
 `tool_id` immuable `connector.<id>.call`. Il exige une correspondance exacte
 avec `tool:connector.<id>.call`; le droit sur un connecteur n'accorde aucun
-droit sur un autre. Les outils historiques `gitea.*` et leurs scopes restent
-inchangés et ne donnent pas implicitement accès à `gitea.call`.
+droit sur un autre. Une opération cochée exige son propre
+`tool:operation.<empreinte>` et ne donne pas accès à `<id>.call`, ni l'inverse.
+Aucun outil n'est intégré au code pour un service particulier.
 
 ## Secrets des connecteurs
 
@@ -144,7 +145,7 @@ et transactionnelle afin que deux événements concurrents ne créent pas deux
 successeurs du même hash ; la contrainte `UNIQUE` sur `prev_hash` applique la
 même garantie au niveau de la base.
 
-Le payload est minimisé et expurgé : aucun jeton Keso, secret Gitea, clé maître
+Le payload est minimisé et expurgé : aucun jeton Keso, secret de connecteur, clé maître
 ou en-tête d'authentification n'y est stocké. Les succès, refus d'autorisation,
 révocations et opérations d'administration sont audités. Un vérificateur
 recalcule périodiquement toute la chaîne et signale les ruptures ; il ne les
@@ -248,14 +249,9 @@ les mutations d'une session non admin. `PATCH /api/tokens/<id>`, `POST
 Les sessions admin gardent la gestion complète de ces jetons et les sessions
 non admin conservent la gestion des jetons sans `config:write`.
 
-Le bootstrap du secret Gitea (`POST /api/bootstrap/secret-gitea`) est une
-écriture de configuration : il exige une session portant le rôle `admin`.
-Toute autre session authentifiée reçoit `403 { "error": "forbidden" }` avec
-une entrée d'audit `dashboard.gitea_bootstrap_refused` portant la raison
-`requires_admin` (aucun secret dans le payload), avant toute écriture. Pour
-une session admin, le comportement est inchangé : `201` à la première
-initialisation, `409 gitea_secret_already_initialized` ensuite, `400` sur
-requête invalide.
+Le secret d'un service ne s'écrit que par `PUT /api/config` (`connectors`),
+réservé aux admins et aux jetons `config:write`. L'ancienne route de bootstrap
+d'un secret unique n'existe plus (`404`).
 
 L'environnement constitue la configuration initiale. Les valeurs présentes
 dans la table `config` la surchargent, après validation stricte : provider
@@ -281,8 +277,9 @@ jamais les clairs. L'événement atomique `config.update` enregistre seulement l
 liste des clés modifiées, avec l'identité authentifiée comme acteur et
 `tool_id = NULL`.
 
-La clé canonique `connectors` contient au moins une entrée et exige un unique
-connecteur `gitea` pour les outils MCP historiques. Un identifiant est un slug
+La clé canonique `connectors` peut être vide ; aucun identifiant n'est imposé
+et chaque identifiant est unique. Sans connecteur, le proxy n'a aucune
+destination : tout appel est refusé (`connector_not_allowed`). Un identifiant est un slug
 `[a-z0-9-]+`; l'hôte est une IP ou un nom DNS sans schéma, port ni chemin; le
 port est compris entre 1 et 65535; chaque chemin commence par `/`; les délais et
 tailles restent bornés. `auth.type` vaut strictement `bearer` ou `basic`; le
@@ -291,19 +288,22 @@ caractère de contrôle. Les secrets vides et les caractères de contrôle sont
 refusés, et un secret aléatoire long (au moins 32 caractères) est recommandé.
 Le `PUT` rejette l'ensemble si une entrée est invalide.
 À la lecture, une entrée invalide est ignorée et ne peut jamais devenir une
-sortie réseau; l'absence résultante de `gitea` fait échouer le chargement fermé.
+sortie réseau.
 
-Les anciennes clés plates `gitea*`, le secret `gitea_token` et les variables
-`KESO_GITEA_*`, ainsi que l'ancienne propriété `connectors[].secret`, sont
-convertis en mémoire vers une authentification Bearer du connecteur `gitea` à la
-première lecture. Le prochain `PUT /api/config` persiste la clé `connectors`;
-aucune migration de schéma SQL n'est nécessaire. Les propriétés plates restent
-exposées comme vue de compatibilité.
+Reprise des premières versions : tant qu'aucune clé `connectors` n'est
+enregistrée, les anciennes clés plates `gitea_*`, le secret `gitea_token` ou,
+à défaut, les variables `KESO_GITEA_*` sont convertis en mémoire en un
+connecteur ordinaire `gitea` (Bearer). Sans hôte, avec une valeur invalide ou
+un secret indéchiffrable, aucun connecteur n'est créé (fermé). Le prochain
+`PUT /api/config` persiste `connectors` ; ces valeurs ne sont alors plus lues,
+ni acceptées en écriture. L'ancienne propriété `connectors[].secret` est relue
+comme une authentification Bearer. Aucune migration de schéma SQL n'est
+nécessaire.
 
 ## Gestion des erreurs et démarrage sûr
 
 Les erreurs externes sont génériques et ne révèlent ni politiques, ni secrets,
-ni corps de réponse Gitea non filtré. Les détails utiles restent dans les logs
+ni corps de réponse distant non filtré. Les détails utiles restent dans les logs
 structurés après redaction. Une configuration de sécurité absente ou invalide
 fait échouer le démarrage du composant concerné ; elle ne désactive jamais le
 contrôle correspondant.

@@ -70,7 +70,7 @@ toute façon ni modifier, ni supprimer, ni tronquer le journal.
 | `value` | `jsonb` | Valeur structurée. Les secrets y sont uniquement présents sous forme d'enveloppe chiffrée. |
 
 `KESO_MASTER_KEY` reste exclusivement dans l'environnement. L'enveloppe du
-secret Gitea stocke le ciphertext, le nonce, le tag, l'algorithme et la version
+secret d'un connecteur stocke le ciphertext, le nonce, le tag, l'algorithme et la version
 de clé, jamais la clé maître.
 
 ## Rôles et privilèges

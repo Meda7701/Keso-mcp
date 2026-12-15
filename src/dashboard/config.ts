@@ -1,16 +1,14 @@
 import type { Db } from "../db/client.js";
 import { operationsSchema } from "../mcp/operations.js";
 import {
-  connectorAllowlist,
-  loadConnectors,
   validateConnector,
   type ConnectorAuthType,
   type ConnectorConfig,
-  type ProxyAllowlist,
   type ProxyScheme,
 } from "../proxy/allowlist.js";
 import { appendWithClient } from "../security/audit.js";
 import { connectorSecretContext, decryptSecret, encryptSecret } from "../security/crypto.js";
+import { LEGACY_DB_KEYS, legacyConnector } from "./legacy-gitea.js";
 import { parseAdminEmailsEnv, validateAdminEmails } from "./auth/admin-emails.js";
 import { loadDashboardAuth } from "./auth/index.js";
 import { loadCloudflareAccessConfig } from "./auth/cloudflare-access.js";
@@ -36,19 +34,10 @@ export interface DynamicConfigSnapshot {
   dashboardAdminEmails: string[];
   corsAllowedOrigin: string | null;
   connectors: ConnectorConfig[];
-  /** Propriétés historiques dérivées du connecteur `gitea`. */
-  giteaScheme: ProxyScheme;
-  giteaHost: string;
-  giteaPort: number;
-  giteaPaths: string[];
-  giteaTimeoutMs: number;
-  giteaMaxBodyBytes: number;
-  giteaTokenConfigured: boolean;
   mcpRateLimit: number;
   mcpRateWindowMs: number;
   apiRateLimit: number;
   apiRateWindowMs: number;
-  proxyAllowlist: ProxyAllowlist;
   dashboardAuth: DashboardAuthenticator;
 }
 
@@ -71,14 +60,6 @@ export interface PublicDynamicConfig {
   dashboardAdminEmails: string[];
   corsAllowedOrigin: string | null;
   connectors: PublicConnectorConfig[];
-  /** Compatibilité de l'API et de l'interface existantes. */
-  giteaScheme: ProxyScheme;
-  giteaHost: string;
-  giteaPort: number;
-  giteaPaths: string[];
-  giteaTimeoutMs: number;
-  giteaMaxBodyBytes: number;
-  giteaToken: string | null;
   mcpRateLimit: number;
   mcpRateWindowMs: number;
   apiRateLimit: number;
@@ -94,7 +75,6 @@ export interface DynamicConfigCacheOptions {
   db: Db;
   masterKey: Buffer;
   env?: NodeJS.ProcessEnv;
-  initialProxyAllowlist: ProxyAllowlist;
   initialDashboardAuth: DashboardAuthenticator;
 }
 
@@ -113,30 +93,15 @@ const DB_KEYS = {
   dashboardAdminEmails: "dashboard_admin_emails",
   corsAllowedOrigin: "cors_allowed_origin",
   connectors: "connectors",
-  giteaScheme: "gitea_scheme",
-  giteaHost: "gitea_host",
-  giteaPort: "gitea_port",
-  giteaPaths: "gitea_paths",
-  giteaTimeoutMs: "gitea_timeout_ms",
-  giteaMaxBodyBytes: "gitea_max_body_bytes",
-  giteaToken: "gitea_token",
   mcpRateLimit: "mcp_rate_limit",
   mcpRateWindowMs: "mcp_rate_window_ms",
   apiRateLimit: "api_rate_limit",
   apiRateWindowMs: "api_rate_window_ms",
 } as const;
 
-const ALL_DB_KEYS = Object.values(DB_KEYS);
+const ALL_DB_KEYS: string[] = [...Object.values(DB_KEYS), ...LEGACY_DB_KEYS];
 const INPUT_KEYS = new Set(Object.keys(DB_KEYS));
-const LEGACY_GITEA_DB_KEYS = new Set<string>([
-  DB_KEYS.giteaScheme,
-  DB_KEYS.giteaHost,
-  DB_KEYS.giteaPort,
-  DB_KEYS.giteaPaths,
-  DB_KEYS.giteaTimeoutMs,
-  DB_KEYS.giteaMaxBodyBytes,
-  DB_KEYS.giteaToken,
-]);
+const LEGACY_KEYS = new Set<string>(LEGACY_DB_KEYS);
 
 function authNeedsRebuild(keys: Iterable<string>, currentProvider: DynamicConfigSnapshot["dashboardAuthProvider"]): boolean {
   const changed = new Set(keys);
@@ -251,7 +216,6 @@ function cloneConnector(connector: ConnectorConfig): ConnectorConfig {
 }
 
 function validateConnectors(connectors: readonly ConnectorConfig[]): ConnectorConfig[] {
-  if (connectors.length === 0) throw new Error("connectors must contain at least one connector");
   const ids = new Set<string>();
   const validated = connectors.map((connector) => {
     const result = validateConnector(connector);
@@ -260,34 +224,7 @@ function validateConnectors(connectors: readonly ConnectorConfig[]): ConnectorCo
     ids.add(result.id);
     return result;
   });
-  if (!ids.has("gitea")) throw new Error("a connector named gitea is required");
   return validated;
-}
-
-function giteaConnector(snapshot: DynamicConfigSnapshot): ConnectorConfig {
-  const connector = snapshot.connectors.find((candidate) => candidate.id === "gitea");
-  if (connector === undefined) throw new Error("a connector named gitea is required");
-  return connector;
-}
-
-function syncLegacyGitea(snapshot: DynamicConfigSnapshot): void {
-  const gitea = giteaConnector(snapshot);
-  snapshot.giteaScheme = gitea.scheme;
-  snapshot.giteaHost = gitea.host;
-  snapshot.giteaPort = gitea.port;
-  snapshot.giteaPaths = [...gitea.pathPatterns];
-  snapshot.giteaTimeoutMs = gitea.timeoutMs;
-  snapshot.giteaMaxBodyBytes = gitea.maxBodyBytes;
-  snapshot.giteaTokenConfigured = gitea.secret !== null;
-}
-
-function mutateGitea(snapshot: DynamicConfigSnapshot, mutate: (connector: ConnectorConfig) => void): void {
-  const index = snapshot.connectors.findIndex((connector) => connector.id === "gitea");
-  const current = index === -1 ? undefined : snapshot.connectors[index];
-  if (current === undefined) throw new Error("a connector named gitea is required");
-  const next = cloneConnector(current);
-  mutate(next);
-  snapshot.connectors[index] = next;
 }
 
 function cloneSnapshot(snapshot: DynamicConfigSnapshot): DynamicConfigSnapshot {
@@ -297,7 +234,6 @@ function cloneSnapshot(snapshot: DynamicConfigSnapshot): DynamicConfigSnapshot {
     cloudflareAllowedEmails: [...snapshot.cloudflareAllowedEmails],
     dashboardAdminEmails: [...snapshot.dashboardAdminEmails],
     connectors: snapshot.connectors.map(cloneConnector),
-    giteaPaths: [...snapshot.giteaPaths],
   };
 }
 
@@ -329,13 +265,6 @@ function publicConfig(snapshot: DynamicConfigSnapshot): PublicDynamicConfig {
     dashboardAdminEmails: [...snapshot.dashboardAdminEmails],
     corsAllowedOrigin: snapshot.corsAllowedOrigin,
     connectors: snapshot.connectors.map(publicConnector),
-    giteaScheme: snapshot.giteaScheme,
-    giteaHost: snapshot.giteaHost,
-    giteaPort: snapshot.giteaPort,
-    giteaPaths: [...snapshot.giteaPaths],
-    giteaTimeoutMs: snapshot.giteaTimeoutMs,
-    giteaMaxBodyBytes: snapshot.giteaMaxBodyBytes,
-    giteaToken: snapshot.giteaTokenConfigured ? MASKED_SECRET : null,
     mcpRateLimit: snapshot.mcpRateLimit,
     mcpRateWindowMs: snapshot.mcpRateWindowMs,
     apiRateLimit: snapshot.apiRateLimit,
@@ -372,7 +301,6 @@ function validateAndHydrate(snapshot: DynamicConfigSnapshot, initialDashboardAut
   validateRatePolicy(snapshot.mcpRateLimit, snapshot.mcpRateWindowMs, "mcp");
   validateRatePolicy(snapshot.apiRateLimit, snapshot.apiRateWindowMs, "api");
   snapshot.connectors = validateConnectors(snapshot.connectors);
-  syncLegacyGitea(snapshot);
   if (snapshot.proxyTrustIps.length > 0) {
     loadProxyTrustConfig({
       KESO_PROXY_TRUST_IPS: snapshot.proxyTrustIps.join(","),
@@ -384,7 +312,6 @@ function validateAndHydrate(snapshot: DynamicConfigSnapshot, initialDashboardAut
   else if (snapshot.dashboardAuthProvider === "cloudflare-access") loadCloudflareAccessConfig(env);
   return {
     ...snapshot,
-    proxyAllowlist: connectorAllowlist(giteaConnector(snapshot)),
     dashboardAuth: useInitialDashboardAuth ? initialDashboardAuth : loadDashboardAuth(env),
   };
 }
@@ -397,9 +324,7 @@ function baseline(options: DynamicConfigCacheOptions): DynamicConfigSnapshot {
   const dashboardAdminEmails = [...parseAdminEmailsEnv(env.KESO_DASHBOARD_ADMIN_EMAILS)];
   const corsAllowedOrigin = env.KESO_CORS_ALLOWED_ORIGIN ?? null;
   validateCorsOrigin(corsAllowedOrigin);
-  const connectors = loadConnectors(env);
-  const gitea = connectors[0];
-  if (gitea === undefined) throw new Error("a connector named gitea is required");
+  const legacy = legacyConnector(env, new Map(), options.masterKey);
   const snapshot: DynamicConfigSnapshot = {
     dashboardAuthProvider: authProvider,
     proxyTrustIps,
@@ -409,19 +334,11 @@ function baseline(options: DynamicConfigCacheOptions): DynamicConfigSnapshot {
     cloudflareAllowedEmails,
     dashboardAdminEmails,
     corsAllowedOrigin,
-    connectors,
-    giteaScheme: gitea.scheme,
-    giteaHost: gitea.host,
-    giteaPort: gitea.port,
-    giteaPaths: [...gitea.pathPatterns],
-    giteaTimeoutMs: gitea.timeoutMs,
-    giteaMaxBodyBytes: gitea.maxBodyBytes,
-    giteaTokenConfigured: gitea.secret !== null,
+    connectors: legacy === null ? [] : [legacy],
     mcpRateLimit: parseIntegerEnv(env.KESO_MCP_RATE_LIMIT, 60, 1, 100_000, "KESO_MCP_RATE_LIMIT"),
     mcpRateWindowMs: parseIntegerEnv(env.KESO_MCP_RATE_WINDOW_MS, 60_000, 1_000, 3_600_000, "KESO_MCP_RATE_WINDOW_MS"),
     apiRateLimit: parseIntegerEnv(env.KESO_API_RATE_LIMIT, 120, 1, 100_000, "KESO_API_RATE_LIMIT"),
     apiRateWindowMs: parseIntegerEnv(env.KESO_API_RATE_WINDOW_MS, 60_000, 1_000, 3_600_000, "KESO_API_RATE_WINDOW_MS"),
-    proxyAllowlist: options.initialProxyAllowlist,
     dashboardAuth: options.initialDashboardAuth,
   };
   return validateAndHydrate(snapshot, options.initialDashboardAuth, true);
@@ -483,7 +400,7 @@ function connectorFromInput(value: unknown, current: ReadonlyMap<string, Connect
 }
 
 function connectorsFromInput(value: unknown, current: readonly ConnectorConfig[]): ConnectorConfig[] {
-  if (!Array.isArray(value) || value.length === 0) throw new Error("connectors must be a non-empty array");
+  if (!Array.isArray(value)) throw new Error("connectors must be an array");
   const currentById = new Map(current.map((connector) => [connector.id, connector]));
   return validateConnectors(value.map((connector) => connectorFromInput(connector, currentById)));
 }
@@ -552,10 +469,12 @@ export class DynamicConfigCache {
   private readonly db: Db;
   private readonly masterKey: Buffer;
   private readonly initialDashboardAuth: DashboardAuthenticator;
+  private readonly env: NodeJS.ProcessEnv;
 
   constructor(options: DynamicConfigCacheOptions) {
     this.db = options.db;
     this.masterKey = options.masterKey;
+    this.env = options.env ?? process.env;
     this.initialDashboardAuth = options.initialDashboardAuth;
     this.initial = baseline(options);
   }
@@ -568,11 +487,15 @@ export class DynamicConfigCache {
     const next = cloneSnapshot(this.initial);
     const canonical = rows.find((row) => row.key === DB_KEYS.connectors);
     for (const row of rows) {
-      if (row.key === DB_KEYS.connectors) continue;
-      if (canonical !== undefined && LEGACY_GITEA_DB_KEYS.has(row.key)) continue;
+      if (row.key === DB_KEYS.connectors || LEGACY_KEYS.has(row.key)) continue;
       this.applyStoredValue(next, row);
     }
-    if (canonical !== undefined) next.connectors = parseStoredConnectors(canonical.value, this.masterKey);
+    if (canonical !== undefined) {
+      next.connectors = parseStoredConnectors(canonical.value, this.masterKey);
+    } else {
+      const legacy = legacyConnector(this.env, new Map(rows.map((row) => [row.key, row.value])), this.masterKey);
+      next.connectors = legacy === null ? [] : [legacy];
+    }
     const authOverridden = authNeedsRebuild(rows.map((row) => row.key), next.dashboardAuthProvider);
     this.cached = validateAndHydrate(next, this.initialDashboardAuth, !authOverridden);
     return this.cached;
@@ -609,22 +532,6 @@ export class DynamicConfigCache {
           if (value !== null && typeof value !== "string") throw new Error("corsAllowedOrigin must be a string or null");
           candidate.corsAllowedOrigin = value; remember("corsAllowedOrigin", value); break;
         case "connectors": candidate.connectors = connectorsFromInput(value, current.connectors); changedKeys.push("connectors"); break;
-        case "giteaScheme":
-          if (value !== "http" && value !== "https") throw new Error("giteaScheme must be http or https");
-          mutateGitea(candidate, (gitea) => { gitea.scheme = value; }); remember("giteaScheme", value); break;
-        case "giteaHost":
-          if (typeof value !== "string" || value === "") throw new Error("giteaHost must be a non-empty string");
-          mutateGitea(candidate, (gitea) => { gitea.host = value; }); remember("giteaHost", value); break;
-        case "giteaPort": { const parsed = integer(value, key); mutateGitea(candidate, (gitea) => { gitea.port = parsed; }); remember("giteaPort", parsed); break; }
-        case "giteaPaths": { const parsed = stringArray(value, key); mutateGitea(candidate, (gitea) => { gitea.pathPatterns = parsed; }); remember("giteaPaths", parsed); break; }
-        case "giteaTimeoutMs": { const parsed = integer(value, key); mutateGitea(candidate, (gitea) => { gitea.timeoutMs = parsed; }); remember("giteaTimeoutMs", parsed); break; }
-        case "giteaMaxBodyBytes": { const parsed = integer(value, key); mutateGitea(candidate, (gitea) => { gitea.maxBodyBytes = parsed; }); remember("giteaMaxBodyBytes", parsed); break; }
-        case "giteaToken":
-          if (value === MASKED_SECRET || value === null) break;
-          if (typeof value !== "string" || value.length === 0 || value.length > 4096) throw new Error("giteaToken must contain between 1 and 4096 characters");
-          mutateGitea(candidate, (gitea) => { gitea.secret = value; });
-          remember("giteaToken", { encrypted: encryptSecret(value, this.masterKey, "config:gitea_token") });
-          break;
         case "mcpRateLimit": candidate.mcpRateLimit = integer(value, key); remember("mcpRateLimit", candidate.mcpRateLimit); break;
         case "mcpRateWindowMs": candidate.mcpRateWindowMs = integer(value, key); remember("mcpRateWindowMs", candidate.mcpRateWindowMs); break;
         case "apiRateLimit": candidate.apiRateLimit = integer(value, key); remember("apiRateLimit", candidate.apiRateLimit); break;
@@ -662,21 +569,6 @@ export class DynamicConfigCache {
       case DB_KEYS.corsAllowedOrigin:
         if (row.value !== null && typeof row.value !== "string") throw new Error("stored CORS origin is invalid");
         snapshot.corsAllowedOrigin = row.value; break;
-      case DB_KEYS.giteaScheme:
-        if (row.value !== "http" && row.value !== "https") throw new Error("stored Gitea scheme is invalid");
-        mutateGitea(snapshot, (gitea) => { gitea.scheme = row.value as ProxyScheme; }); break;
-      case DB_KEYS.giteaHost:
-        if (typeof row.value !== "string") throw new Error("stored Gitea host is invalid");
-        mutateGitea(snapshot, (gitea) => { gitea.host = row.value as string; }); break;
-      case DB_KEYS.giteaPort: mutateGitea(snapshot, (gitea) => { gitea.port = integer(row.value, row.key); }); break;
-      case DB_KEYS.giteaPaths: mutateGitea(snapshot, (gitea) => { gitea.pathPatterns = stringArray(row.value, row.key); }); break;
-      case DB_KEYS.giteaTimeoutMs: mutateGitea(snapshot, (gitea) => { gitea.timeoutMs = integer(row.value, row.key); }); break;
-      case DB_KEYS.giteaMaxBodyBytes: mutateGitea(snapshot, (gitea) => { gitea.maxBodyBytes = integer(row.value, row.key); }); break;
-      case DB_KEYS.giteaToken: {
-        const secret = decryptSecret(encryptedValue(row.value), this.masterKey, "config:gitea_token");
-        mutateGitea(snapshot, (gitea) => { gitea.secret = secret; });
-        break;
-      }
       case DB_KEYS.mcpRateLimit: snapshot.mcpRateLimit = integer(row.value, row.key); break;
       case DB_KEYS.mcpRateWindowMs: snapshot.mcpRateWindowMs = integer(row.value, row.key); break;
       case DB_KEYS.apiRateLimit: snapshot.apiRateLimit = integer(row.value, row.key); break;

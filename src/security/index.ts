@@ -18,7 +18,6 @@ export {
 } from "./tokens.js";
 export {
   ALGORITHM,
-  GITEA_SECRET_CONTEXT,
   KEY_VERSION,
   MASTER_KEY_BYTES,
   connectorSecretContext,

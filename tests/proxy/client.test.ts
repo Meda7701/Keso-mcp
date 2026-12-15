@@ -3,17 +3,14 @@ import type { Socket } from "node:net";
 import { randomBytes } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Db, DbClient } from "../../src/db/client.js";
-import { GITEA_SECRET_CONTEXT, encryptSecret } from "../../src/security/crypto.js";
 import {
   AllowlistViolationError,
-  loadProxyAllowlist,
   resolveTargetUrl,
   type ConnectorConfig,
   type ProxyAllowlist,
 } from "../../src/proxy/allowlist.js";
 import {
   ProxyError,
-  forward,
   forwardToConnector,
   targetHostHeader,
   type ProxyContext,
@@ -169,7 +166,6 @@ function createProxyDb(encryptedToken: string | null): { db: Db; auditRows: Audi
 
 interface Fixture {
   ctx: ProxyContext;
-  allowlist: ProxyAllowlist;
   auditRows: AuditRow[];
   masterKey: Buffer;
   plaintext: string;
@@ -187,20 +183,28 @@ afterEach(async () => {
   }
 });
 
-async function createFixture(env: NodeJS.ProcessEnv = {}): Promise<Fixture> {
+const PLAINTEXT = "forge-secret-token-xyz";
+
+function forgeConnector(port: number, overrides: Partial<ConnectorConfig> = {}): ConnectorConfig {
+  return {
+    id: "forge", scheme: "http", host: "127.0.0.1", port,
+    pathPatterns: ["/api/v1/"], timeoutMs: 10_000, maxBodyBytes: 10 * 1024 * 1024,
+    secret: PLAINTEXT, ...overrides,
+  };
+}
+
+async function createFixture(overrides: Partial<ConnectorConfig> = {}): Promise<Fixture> {
   const mock = await startMockGitea();
   mocks.push(mock);
   const masterKey = randomBytes(32);
-  const plaintext = "gitea-secret-token-xyz";
-  const encrypted = encryptSecret(plaintext, masterKey, GITEA_SECRET_CONTEXT);
-  const { db, auditRows } = createProxyDb(encrypted);
-  const allowlist = loadProxyAllowlist({
-    KESO_GITEA_HOST: "127.0.0.1",
-    KESO_GITEA_PORT: String(mock.port),
-    ...env,
-  });
-  const ctx: ProxyContext = { allowlist, db, masterKey };
-  return { ctx, allowlist, auditRows, masterKey, plaintext, mock };
+  const { db, auditRows } = createProxyDb(null);
+  const ctx: ProxyContext = { connectors: [forgeConnector(mock.port, overrides)], db, masterKey };
+  return { ctx, auditRows, masterKey, plaintext: PLAINTEXT, mock };
+}
+
+/** Appel vers le connecteur `forge` de la fixture. */
+function send(ctx: ProxyContext, actor: string, method: string, path: string, body?: string) {
+  return forwardToConnector(ctx, actor, "forge", method, path, body);
 }
 
 describe("forward (client proxy signé)", () => {
@@ -278,7 +282,7 @@ describe("forward (client proxy signé)", () => {
   it("transfère un GET vers Gitea avec le secret déchiffré injecté et audite l'appel", async () => {
     const { ctx, auditRows, plaintext, mock } = await createFixture();
 
-    const response = await forward(ctx, "token-42", "GET", "/api/v1/version");
+    const response = await send(ctx, "token-42", "GET", "/api/v1/version");
 
     expect(response.status).toBe(200);
     expect(JSON.parse(response.body.toString("utf8"))).toEqual({ version: "1.22.0" });
@@ -290,7 +294,7 @@ describe("forward (client proxy signé)", () => {
     }
     expect(sent.method).toBe("GET");
     expect(sent.url).toBe("/api/v1/version");
-    expect(sent.headers.authorization).toBe(`token ${plaintext}`);
+    expect(sent.headers.authorization).toBe(`Bearer ${plaintext}`);
     expect(sent.headers.host).toBe(`127.0.0.1:${mock.port}`);
 
     expect(auditRows).toHaveLength(1);
@@ -310,7 +314,7 @@ describe("forward (client proxy signé)", () => {
     const { ctx, auditRows, mock } = await createFixture();
     const payload = JSON.stringify({ name: "infra" });
 
-    const response = await forward(ctx, "token-7", "POST", "/api/v1/repos", payload);
+    const response = await send(ctx, "token-7", "POST", "/api/v1/repos", payload);
 
     expect(response.status).toBe(201);
     const sent = mock.requests[0];
@@ -327,7 +331,7 @@ describe("forward (client proxy signé)", () => {
   it("refuse un chemin hors allowlist avant tout appel réseau et audite le refus", async () => {
     const { ctx, auditRows, mock } = await createFixture();
 
-    await expect(forward(ctx, "token-42", "GET", "/admin/hooks")).rejects.toThrow(AllowlistViolationError);
+    await expect(send(ctx, "token-42", "GET", "/admin/hooks")).rejects.toThrow(AllowlistViolationError);
 
     expect(mock.requests).toHaveLength(0);
     expect(auditRows).toHaveLength(1);
@@ -341,14 +345,14 @@ describe("forward (client proxy signé)", () => {
 
   it("refuse une méthode inconnue", async () => {
     const { ctx, mock } = await createFixture();
-    await expect(forward(ctx, "token-42", "TRACE", "/api/v1/version")).rejects.toThrow(ProxyError);
+    await expect(send(ctx, "token-42", "TRACE", "/api/v1/version")).rejects.toThrow(ProxyError);
     expect(mock.requests).toHaveLength(0);
   });
 
   it("retourne la réponse d'erreur Gitea (statut + corps) et l'audite", async () => {
     const { ctx, auditRows } = await createFixture();
 
-    const response = await forward(ctx, "token-42", "GET", "/api/v1/notfound");
+    const response = await send(ctx, "token-42", "GET", "/api/v1/notfound");
 
     expect(response.status).toBe(404);
     expect(JSON.parse(response.body.toString("utf8"))).toEqual({ message: "Not Found" });
@@ -358,7 +362,7 @@ describe("forward (client proxy signé)", () => {
   it("ne suit jamais une redirection externe : refus + audit du 302", async () => {
     const { ctx, auditRows, mock } = await createFixture();
 
-    await expect(forward(ctx, "token-42", "GET", "/api/v1/redirect-external")).rejects.toThrow(
+    await expect(send(ctx, "token-42", "GET", "/api/v1/redirect-external")).rejects.toThrow(
       AllowlistViolationError,
     );
 
@@ -375,7 +379,7 @@ describe("forward (client proxy signé)", () => {
   it("ne suit pas une redirection interne (réponse 3xx renvoyée telle quelle)", async () => {
     const { ctx, mock } = await createFixture();
 
-    const response = await forward(ctx, "token-42", "GET", "/api/v1/redirect-internal");
+    const response = await send(ctx, "token-42", "GET", "/api/v1/redirect-internal");
 
     expect(response.status).toBe(302);
     expect(response.headers.location).toBe(`http://127.0.0.1:${mock.port}/api/v1/version`);
@@ -386,14 +390,10 @@ describe("forward (client proxy signé)", () => {
     const mock = await startMockGitea();
     mocks.push(mock);
     const masterKey = randomBytes(32);
-    const plaintext = "gitea-secret-token-xyz";
-    const { db, auditRows } = createProxyDb(encryptSecret(plaintext, masterKey, GITEA_SECRET_CONTEXT));
-    const allowlist = loadProxyAllowlist({
-      KESO_GITEA_HOST: "gitea.homelab.test",
-      KESO_GITEA_PORT: String(mock.port),
-    });
+    const plaintext = PLAINTEXT;
+    const { db, auditRows } = createProxyDb(null);
     const ctx: ProxyContext = {
-      allowlist,
+      connectors: [forgeConnector(mock.port, { host: "gitea.homelab.test" })],
       db,
       masterKey,
       lookup: (hostname: string) => {
@@ -402,7 +402,7 @@ describe("forward (client proxy signé)", () => {
       },
     };
 
-    const response = await forward(ctx, "token-9", "GET", "/api/v1/version");
+    const response = await send(ctx, "token-9", "GET", "/api/v1/version");
 
     expect(response.status).toBe(200);
     const sent = mock.requests[0];
@@ -411,7 +411,7 @@ describe("forward (client proxy signé)", () => {
     }
     // Connexion à l'IP épinglée, en-tête Host sur la cible d'origine.
     expect(sent.headers.host).toBe(`gitea.homelab.test:${mock.port}`);
-    expect(sent.headers.authorization).toBe(`token ${plaintext}`);
+    expect(sent.headers.authorization).toBe(`Bearer ${plaintext}`);
     expect(auditRows[0]?.payload).toEqual({ method: "GET", path: "/api/v1/version", status: 200 });
   });
 
@@ -419,21 +419,15 @@ describe("forward (client proxy signé)", () => {
     const mock = await startMockGitea();
     mocks.push(mock);
     const masterKey = randomBytes(32);
-    const { db, auditRows } = createProxyDb(
-      encryptSecret("gitea-secret-token-xyz", masterKey, GITEA_SECRET_CONTEXT),
-    );
-    const allowlist = loadProxyAllowlist({
-      KESO_GITEA_HOST: "gitea.homelab.test",
-      KESO_GITEA_PORT: String(mock.port),
-    });
+    const { db, auditRows } = createProxyDb(null);
     const ctx: ProxyContext = {
-      allowlist,
+      connectors: [forgeConnector(mock.port, { host: "gitea.homelab.test" })],
       db,
       masterKey,
       lookup: () => Promise.reject(new Error("ENOTFOUND gitea.homelab.test")),
     };
 
-    await expect(forward(ctx, "token-9", "GET", "/api/v1/version")).rejects.toThrow(
+    await expect(send(ctx, "token-9", "GET", "/api/v1/version")).rejects.toThrow(
       AllowlistViolationError,
     );
 
@@ -446,43 +440,33 @@ describe("forward (client proxy signé)", () => {
     });
   });
 
-  it("échoue proprement si le secret Gitea n'est pas configuré en base", async () => {
+  it("refuse tout appel sans connecteur configuré : aucune destination par défaut", async () => {
     const mock = await startMockGitea();
     mocks.push(mock);
     const { db, auditRows } = createProxyDb(null);
-    const allowlist = loadProxyAllowlist({
-      KESO_GITEA_HOST: "127.0.0.1",
-      KESO_GITEA_PORT: String(mock.port),
-    });
-    const ctx: ProxyContext = { allowlist, db, masterKey: randomBytes(32) };
-
-    await expect(forward(ctx, "token-1", "GET", "/api/v1/version")).rejects.toThrow(
-      /gitea_token_not_configured/,
-    );
+    for (const connectors of [undefined, []]) {
+      const ctx: ProxyContext = { ...(connectors === undefined ? {} : { connectors }), db, masterKey: randomBytes(32) };
+      await expect(forwardToConnector(ctx, "token-1", "gitea", "GET", "/api/v1/version")).rejects.toThrow(
+        AllowlistViolationError,
+      );
+    }
     expect(mock.requests).toHaveLength(0);
-    expect(auditRows[0]?.payload).toMatchObject({ status: 0, refused: "gitea_token_not_configured" });
+    expect(auditRows.map((row) => row.payload)).toEqual([
+      { method: "GET", path: "/api/v1/version", status: 0, refused: "connector_not_allowed" },
+      { method: "GET", path: "/api/v1/version", status: 0, refused: "connector_not_allowed" },
+    ]);
   });
 
-  it("échoue proprement si le secret ne peut pas être déchiffré (mauvaise clé maître)", async () => {
-    const mock = await startMockGitea();
-    mocks.push(mock);
-    const { db } = createProxyDb(encryptSecret("secret", randomBytes(32), GITEA_SECRET_CONTEXT));
-    const allowlist = loadProxyAllowlist({
-      KESO_GITEA_HOST: "127.0.0.1",
-      KESO_GITEA_PORT: String(mock.port),
-    });
-    const ctx: ProxyContext = { allowlist, db, masterKey: randomBytes(32) };
-
-    await expect(forward(ctx, "token-1", "GET", "/api/v1/version")).rejects.toThrow(
-      /gitea_token_unavailable/,
-    );
-    expect(mock.requests).toHaveLength(0);
+  it("n'envoie aucun en-tête Authorization pour un connecteur sans secret", async () => {
+    const { ctx, mock } = await createFixture({ secret: null });
+    await expect(send(ctx, "token-1", "GET", "/api/v1/version")).resolves.toMatchObject({ status: 200 });
+    expect(mock.requests[0]?.headers.authorization).toBeUndefined();
   });
 
   it("applique le timeout configuré et audite l'échec", async () => {
-    const { ctx, auditRows, mock } = await createFixture({ KESO_PROXY_TIMEOUT_MS: "100" });
+    const { ctx, auditRows, mock } = await createFixture({ timeoutMs: 100 });
 
-    await expect(forward(ctx, "token-42", "GET", "/api/v1/hang")).rejects.toThrow(/proxy_timeout/);
+    await expect(send(ctx, "token-42", "GET", "/api/v1/hang")).rejects.toThrow(/proxy_timeout/);
 
     expect(mock.requests).toHaveLength(1);
     expect(auditRows[0]?.payload).toEqual({

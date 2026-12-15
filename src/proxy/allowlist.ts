@@ -4,9 +4,9 @@ import { promises as dns } from "node:dns";
 import type { LookupAddress } from "node:dns";
 
 /**
- * Liste d'autorisation du proxy Gitea.
+ * Liste d'autorisation du proxy multi-connecteurs.
  *
- * Le proxy est la seule couche autorisée à joindre Gitea : il construit la
+ * Le proxy est la seule couche autorisée à joindre un service : il construit la
  * destination depuis la configuration de confiance (hôte, port, schéma) et
  * n'accepte jamais une URL absolue fournie par un client. La cible est
  * re-parsée puis validée intégralement :
@@ -23,15 +23,11 @@ import type { LookupAddress } from "node:dns";
  * La résolution DNS est la seconde barrière anti-SSRF : l'hôte est résolu et
  * toute adresse loopback, privée, lien-local ou réservée est refusée, sauf si
  * elle provient exactement de la cible allowlistée (qui peut être privée, ex.
- * 10.0.0.30 en homelab). Les adresses résolues sont ensuite « épinglées » :
+ * un service du réseau local). Les adresses résolues sont ensuite « épinglées » :
  * le client se connecte directement à l'une d'elles, ce qui re-vérifie la
  * cible après résolution et rend un rebinding DNS inopérant.
  */
 
-export const DEFAULT_GITEA_SCHEME = "http";
-export const DEFAULT_GITEA_HOST = "10.0.0.30";
-export const DEFAULT_GITEA_PORT = 3000;
-export const DEFAULT_PATH_ALLOWLIST = "/api/v1/";
 export const DEFAULT_TIMEOUT_MS = 10_000;
 export const DEFAULT_MAX_BODY_BYTES = 10 * 1024 * 1024;
 
@@ -127,67 +123,8 @@ export function normalizeHostname(host: string): string {
   return lower;
 }
 
-function parsePort(raw: string | undefined, fallback: number): number {
-  if (raw === undefined || raw === "") {
-    return fallback;
-  }
-  if (!/^\d{1,5}$/.test(raw)) {
-    throw new Error("KESO_GITEA_PORT must be an integer between 1 and 65535");
-  }
-  const port = Number(raw);
-  if (!Number.isInteger(port) || port < 1 || port > 65_535) {
-    throw new Error("KESO_GITEA_PORT must be an integer between 1 and 65535");
-  }
-  return port;
-}
-
-function parseIntegerEnv(raw: string | undefined, fallback: number, min: number, max: number, name: string): number {
-  if (raw === undefined || raw === "") {
-    return fallback;
-  }
-  if (!/^\d+$/.test(raw)) {
-    throw new Error(`${name} must be an integer between ${min} and ${max}`);
-  }
-  const value = Number(raw);
-  if (!Number.isInteger(value) || value < min || value > max) {
-    throw new Error(`${name} must be an integer between ${min} and ${max}`);
-  }
-  return value;
-}
-
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-/**
- * Liste de chemins : entrées séparées par des virgules. Une entrée commençant
- * par `/` est un préfixe littéral ; toute autre entrée est une expression
- * régulière. Défaut : `/api/v1/` (préfixe), soit `^/api/v1/`.
- */
-export function parsePathAllowlist(raw: string | undefined): RegExp[] {
-  const source = raw === undefined || raw === "" ? DEFAULT_PATH_ALLOWLIST : raw;
-  const entries = source
-    .split(",")
-    .map((entry) => entry.trim())
-    .filter((entry) => entry !== "");
-  if (entries.length === 0) {
-    throw new Error("KESO_PROXY_PATH_ALLOWLIST must contain at least one entry");
-  }
-  return entries.map((entry) => {
-    if (entry.startsWith("/")) {
-      return new RegExp(`^${escapeRegExp(entry)}`);
-    }
-    try {
-      return new RegExp(entry);
-    } catch {
-      throw new Error("KESO_PROXY_PATH_ALLOWLIST contains an invalid regular expression");
-    }
-  });
-}
-
-function legacyPathPatterns(raw: string | undefined): string[] {
-  const source = raw === undefined || raw === "" ? DEFAULT_PATH_ALLOWLIST : raw;
-  return source.split(",").map((entry) => entry.trim()).filter((entry) => entry !== "");
 }
 
 /** Valide un connecteur fourni par la configuration dynamique. */
@@ -256,31 +193,6 @@ export function validateConnector(connector: ConnectorConfig): ConnectorConfig {
   };
 }
 
-/**
- * Charge la configuration historique Gitea sous la forme canonique multi-
- * connecteurs. Les variables KESO_GITEA_* restent la source de compatibilité.
- */
-export function loadConnectors(env: NodeJS.ProcessEnv = process.env): ConnectorConfig[] {
-  const connectorEnv: NodeJS.ProcessEnv = {
-    ...env,
-    KESO_PROXY_PATH_ALLOWLIST: env.KESO_GITEA_PATH_ALLOWLIST ?? env.KESO_PROXY_PATH_ALLOWLIST,
-    KESO_PROXY_TIMEOUT_MS: env.KESO_GITEA_TIMEOUT_MS ?? env.KESO_PROXY_TIMEOUT_MS,
-    KESO_PROXY_MAX_BODY_BYTES: env.KESO_GITEA_MAX_BODY_BYTES ?? env.KESO_PROXY_MAX_BODY_BYTES,
-  };
-  const legacy = loadProxyAllowlist(connectorEnv);
-  const connector = validateConnector({
-    id: "gitea",
-    scheme: legacy.scheme,
-    host: legacy.host,
-    port: legacy.port,
-    pathPatterns: legacyPathPatterns(connectorEnv.KESO_PROXY_PATH_ALLOWLIST),
-    timeoutMs: legacy.timeoutMs,
-    maxBodyBytes: legacy.maxBodyBytes,
-    secret: env.KESO_GITEA_TOKEN ?? null,
-  });
-  return [connector];
-}
-
 /** Compile la vue canonique vers les contrôles historiques anti-SSRF. */
 export function connectorAllowlist(connector: ConnectorConfig): ProxyAllowlist {
   const validated = validateConnector(connector);
@@ -291,36 +203,6 @@ export function connectorAllowlist(connector: ConnectorConfig): ProxyAllowlist {
     pathPatterns: validated.pathPatterns.map((pattern) => new RegExp(`^${escapeRegExp(pattern)}`)),
     timeoutMs: validated.timeoutMs,
     maxBodyBytes: validated.maxBodyBytes,
-  };
-}
-
-/**
- * Charge la liste d'autorisation depuis l'environnement. Une configuration
- * absente ou invalide fait échouer le chargement (jamais un contournement).
- */
-export function loadProxyAllowlist(env: NodeJS.ProcessEnv = process.env): ProxyAllowlist {
-  const schemeRaw = env.KESO_GITEA_SCHEME ?? DEFAULT_GITEA_SCHEME;
-  if (schemeRaw !== "http" && schemeRaw !== "https") {
-    throw new Error("KESO_GITEA_SCHEME must be http or https");
-  }
-  const hostRaw = env.KESO_GITEA_HOST ?? DEFAULT_GITEA_HOST;
-  const host = hostRaw.toLowerCase();
-  if (!isValidConfiguredHost(host)) {
-    throw new Error("KESO_GITEA_HOST must be a hostname or an IP literal (no scheme, port or path)");
-  }
-  return {
-    scheme: schemeRaw,
-    host,
-    port: parsePort(env.KESO_GITEA_PORT, DEFAULT_GITEA_PORT),
-    pathPatterns: parsePathAllowlist(env.KESO_PROXY_PATH_ALLOWLIST),
-    timeoutMs: parseIntegerEnv(env.KESO_PROXY_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, 1, 600_000, "KESO_PROXY_TIMEOUT_MS"),
-    maxBodyBytes: parseIntegerEnv(
-      env.KESO_PROXY_MAX_BODY_BYTES,
-      DEFAULT_MAX_BODY_BYTES,
-      1024,
-      1024 * 1024 * 1024,
-      "KESO_PROXY_MAX_BODY_BYTES",
-    ),
   };
 }
 
@@ -612,7 +494,7 @@ export function isBlockedIp(ip: string): boolean {
 /**
  * Résout l'hôte d'une cible validée et contrôle chaque adresse résolue.
  * Toute adresse bloquée est refusée, sauf si l'hôte est exactement la cible
- * allowlistée (une cible homelab privée comme 10.0.0.30 est alors admise).
+ * allowlistée (une cible homelab privée sur le réseau local est alors admise).
  * Retourne les adresses épinglées : le client s'y connecte directement, ce qui
  * re-vérifie la cible après résolution.
  */

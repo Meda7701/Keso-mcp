@@ -9,15 +9,13 @@ import {
 } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Db, DbClient } from "../../src/db/client.js";
 import {
-  GITEA_TOOL_IDS,
   connectorCallToolId,
   listToolCatalog,
   scopeForToolId,
 } from "../../src/mcp/registry.js";
 import { MCP_TOOL_CALL_ACTION, MCP_TOOL_DENIED_ACTION } from "../../src/mcp/tools.js";
 import { MCP_AUTH_FAILED_ACTION, type McpDeps } from "../../src/mcp/server.js";
-import { loadProxyAllowlist, type ConnectorConfig } from "../../src/proxy/allowlist.js";
-import { GITEA_SECRET_CONTEXT, encryptSecret } from "../../src/security/crypto.js";
+import type { ConnectorConfig } from "../../src/proxy/allowlist.js";
 import { createToken, generateToken } from "../../src/security/tokens.js";
 import { createKesoServer, parsePublicBaseUrl, type KesoServerDeps } from "../../src/server/http.js";
 import { ProxyTrustAuthenticator } from "../../src/dashboard/auth/proxy-trust.js";
@@ -150,7 +148,7 @@ interface TokenRow {
   revoked_at: Date | null;
 }
 
-function createKesoDb(encryptedGiteaToken: string): { db: Db; auditRows: AuditRow[]; tokens: TokenRow[] } {
+function createKesoDb(): { db: Db; auditRows: AuditRow[]; tokens: TokenRow[] } {
   const auditRows: AuditRow[] = [];
   const tokens: TokenRow[] = [];
   let nextAuditId = 1;
@@ -161,7 +159,7 @@ function createKesoDb(encryptedGiteaToken: string): { db: Db; auditRows: AuditRo
         return Promise.resolve([]);
       }
       if (text.startsWith("SELECT value FROM config")) {
-        return Promise.resolve([{ value: { encrypted: encryptedGiteaToken } }] as unknown as Row[]);
+        return Promise.resolve([]);
       }
       if (text.startsWith("INSERT INTO api_tokens")) {
         const [name, hash, scopesJson] = params as [string, Buffer, string];
@@ -263,11 +261,7 @@ async function createFixture(): Promise<Fixture> {
   mocks.push(mock);
   const masterKey = randomBytes(32);
   const plaintext = "gitea-secret-token-xyz";
-  const { db, auditRows } = createKesoDb(encryptSecret(plaintext, masterKey, GITEA_SECRET_CONTEXT));
-  const allowlist = loadProxyAllowlist({
-    KESO_GITEA_HOST: "127.0.0.1",
-    KESO_GITEA_PORT: String(mock.port),
-  });
+  const { db, auditRows } = createKesoDb();
   const connectors: ConnectorConfig[] = [{
     id: "gitea",
     scheme: "http",
@@ -278,7 +272,7 @@ async function createFixture(): Promise<Fixture> {
     maxBodyBytes: 10 * 1024 * 1024,
     secret: plaintext,
   }];
-  const deps: McpDeps = { db, proxy: { connectors, allowlist, db, masterKey } };
+  const deps: McpDeps = { db, proxy: { connectors, db, masterKey } };
   const server = createKesoServer(deps);
   servers.push(server);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -345,92 +339,76 @@ describe("serveur MCP Keso (intégration HTTP)", () => {
     expect(await response.json()).toEqual({ status: "ok" });
   });
 
-  it("expose le catalogue : 10 tool_id immuables, scope tool:<id>, schéma zod", () => {
-    const catalog = listToolCatalog();
-    expect(catalog.map((entry) => entry.toolId)).toEqual([...GITEA_TOOL_IDS]);
-    expect(GITEA_TOOL_IDS).toHaveLength(10);
+  it("ne connaît aucun outil sans connecteur : le catalogue vient de la configuration", () => {
+    expect(listToolCatalog()).toEqual([]);
+    const connector: ConnectorConfig = {
+      id: "forge", scheme: "https", host: "forge.example.test", port: 443,
+      pathPatterns: ["/api/v1/"], timeoutMs: 1_000, maxBodyBytes: 4_096, secret: null,
+      operations: [{ name: "user_get", method: "GET", path: "/api/v1/user", parameters: [] }],
+    };
+    const catalog = listToolCatalog([connector]);
+    expect(catalog.map((entry) => entry.name)).toEqual(["forge.call", "forge.user_get"]);
+    expect(catalog[0]?.toolId).toBe(connectorCallToolId("forge"));
     for (const entry of catalog) {
       expect(entry.requiredScope).toBe(scopeForToolId(entry.toolId));
-      expect(entry.requiredScope.startsWith("tool:")).toBe(true);
       expect(entry.description.length).toBeGreaterThan(0);
       expect(typeof entry.inputSchema).toBe("object");
     }
   });
 
-  it("liste les outils et appelle gitea.user.get avec un token scopé (200, audit mcp.tool_call)", async () => {
-    const { baseUrl, db, auditRows, mock, plaintext } = await createFixture();
-    const issued = await createToken(db, "agent-lecture", [scopeForToolId("gitea.user.get")]);
+  it("ne publie aucun outil quand aucun connecteur n'est configuré", async () => {
+    const { baseUrl, db, deps } = await createFixture();
+    deps.proxy.connectors = [];
+    const issued = await createToken(db, "agent-vide", [scopeForToolId(connectorCallToolId("gitea"))]);
     const client = await connectClient(baseUrl, issued.token);
-
-    const tools = await client.listTools();
-    expect(tools.tools.map((tool) => tool.name)).toEqual([...GITEA_TOOL_IDS, "gitea.call"]);
-
-    const result = await client.callTool({ name: "gitea.user.get", arguments: {} });
-    expect(result.isError).not.toBe(true);
-    expect(textOf(result)).toContain('"login":"admin"');
-
-    // Le proxy a bien appelé Gitea avec le secret déchiffré.
-    const sent = mock.requests.find((request) => request.url === "/api/v1/user");
-    expect(sent).toBeDefined();
-    expect(sent?.headers.authorization).toBe(`Bearer ${plaintext}`);
-
-    // Audit : appel d'outil + appel proxy, actor = id du jeton.
-    const callEntry = auditRows.find((row) => row.action === MCP_TOOL_CALL_ACTION);
-    expect(callEntry?.tool_id).toBe("gitea.user.get");
-    expect(callEntry?.actor).toBe(issued.id);
-    expect(callEntry?.payload).toEqual({ connectorId: "gitea", ok: true, status: 200 });
-    expect(auditRows.some((row) => row.action === "proxy.call")).toBe(true);
-    // Aucun secret dans l'audit.
-    expect(JSON.stringify(auditRows)).not.toContain(plaintext);
-    expect(JSON.stringify(auditRows)).not.toContain(issued.token);
+    expect((await client.listTools()).tools).toEqual([]);
   });
 
-  it("refuse par défaut un outil non scopé (scope_denied, aucun appel réseau, audit mcp.tool_denied)", async () => {
-    const { baseUrl, db, auditRows, mock } = await createFixture();
-    const issued = await createToken(db, "agent-limite", [scopeForToolId("gitea.user.get")]);
-    const client = await connectClient(baseUrl, issued.token);
-    const requestsBefore = mock.requests.length;
-
-    const result = await client.callTool({
-      name: "gitea.repos.get",
-      arguments: { owner: "acme", repo: "infra" },
-    });
-
-    expect(result.isError).toBe(true);
-    expect(textOf(result)).toBe("scope_denied");
-    expect(mock.requests).toHaveLength(requestsBefore);
-
-    const denied = auditRows.find((row) => row.action === MCP_TOOL_DENIED_ACTION);
-    expect(denied?.tool_id).toBe("gitea.repos.get");
-    expect(denied?.actor).toBe(issued.id);
-    expect(denied?.payload).toEqual({ scope: "tool:gitea.repos.get" });
-  });
-
-  it("crée une issue via gitea.issues.create avec le scope requis (POST signé vers Gitea)", async () => {
-    const { baseUrl, db, auditRows, mock } = await createFixture();
-    const issued = await createToken(db, "agent-issues", [scopeForToolId("gitea.issues.create")]);
+  it("appelle une opération POST avec paramètre de chemin et corps JSON (audit sans secret)", async () => {
+    const { baseUrl, db, auditRows, mock, deps, plaintext } = await createFixture();
+    const connector = deps.proxy.connectors![0]!;
+    const op: Operation = {
+      name: "issue_create", method: "POST", path: "/api/v1/repos/{owner}/{repo}/issues",
+      parameters: [
+        { name: "owner", in: "path", type: "string", required: true },
+        { name: "repo", in: "path", type: "string", required: true },
+      ],
+      body: { required: true, properties: [
+        { name: "title", type: "string", required: true },
+        { name: "body", type: "string", required: false },
+      ] },
+    };
+    connector.operations = [op];
+    const toolId = operationTool(connector, op).toolId;
+    const issued = await createToken(db, "agent-issues", [scopeForToolId(toolId)]);
     const client = await connectClient(baseUrl, issued.token);
 
     const result = await client.callTool({
-      name: "gitea.issues.create",
-      arguments: { owner: "acme", repo: "infra", title: "panne nfs", body: "depuis 3h" },
+      name: "gitea.issue_create",
+      arguments: { owner: "acme", repo: "infra", body: { title: "panne nfs", body: "depuis 3h" } },
     });
-
     expect(result.isError).not.toBe(true);
-    expect(textOf(result)).toContain('"number":7');
+    expect(JSON.parse(textOf(result))).toMatchObject({ status: 201, body: { number: 7 } });
 
     const sent = mock.requests.find((request) => request.url === "/api/v1/repos/acme/infra/issues");
     expect(sent?.method).toBe("POST");
+    expect(sent?.headers.authorization).toBe(`Bearer ${plaintext}`);
     expect(JSON.parse(sent?.body ?? "{}")).toEqual({ title: "panne nfs", body: "depuis 3h" });
+    expect(auditRows.find((row) => row.action === MCP_TOOL_CALL_ACTION)).toMatchObject({
+      tool_id: toolId, actor: issued.id, payload: { connectorId: "gitea", ok: true, status: 201 },
+    });
+    expect(JSON.stringify(auditRows)).not.toContain(plaintext);
+    expect(JSON.stringify(auditRows)).not.toContain(issued.token);
 
-    const callEntry = auditRows.find((row) => row.action === MCP_TOOL_CALL_ACTION);
-    expect(callEntry?.tool_id).toBe("gitea.issues.create");
-    expect(callEntry?.payload).toEqual({ connectorId: "gitea", ok: true, status: 201 });
+    const before = mock.requests.length;
+    const invalid = await client.callTool({ name: "gitea.issue_create", arguments: { owner: "acme" } });
+    expect(invalid.isError).toBe(true);
+    expect(mock.requests).toHaveLength(before);
   });
 
   it("refuse par défaut l'outil générique sans son scope immuable", async () => {
     const { baseUrl, db, auditRows, mock } = await createFixture();
-    const issued = await createToken(db, "agent-sans-connecteur", [scopeForToolId("gitea.user.get")]);
+    const issued = await createToken(db, "agent-sans-connecteur", [scopeForToolId("connector.other.call")]);
     const client = await connectClient(baseUrl, issued.token);
     const requestsBefore = mock.requests.length;
 
@@ -616,7 +594,7 @@ describe("serveur MCP Keso (intégration HTTP)", () => {
     const { baseUrl, db, auditRows, mock, plaintext } = await createFixture();
     expect((await fetch(`${baseUrl}/stream/gitea?path=%2Fapi%2Fv1%2Fmedia`)).status).toBe(401);
 
-    const unscoped = await createToken(db, "agent-unscoped", [scopeForToolId("gitea.user.get")]);
+    const unscoped = await createToken(db, "agent-unscoped", [scopeForToolId("connector.other.call")]);
     const denied = await fetch(`${baseUrl}/stream/gitea?path=%2Fapi%2Fv1%2Fmedia`, {
       headers: { authorization: `Bearer ${unscoped.token}` },
     });
@@ -839,18 +817,6 @@ describe("serveur MCP Keso (intégration HTTP)", () => {
 
     deps.proxy.connectors = [gitea];
     expect((await client.listTools()).tools.map((tool) => tool.name)).not.toContain("obsidian.call");
-  });
-
-  it("rejette les arguments invalides (schéma zod : owner requis)", async () => {
-    const { baseUrl, db, mock } = await createFixture();
-    const issued = await createToken(db, "agent-validation", [scopeForToolId("gitea.repos.get")]);
-    const client = await connectClient(baseUrl, issued.token);
-    const requestsBefore = mock.requests.length;
-
-    const result = await client.callTool({ name: "gitea.repos.get", arguments: {} });
-    expect(result.isError).toBe(true);
-    expect(textOf(result)).toContain("-32602");
-    expect(mock.requests).toHaveLength(requestsBefore);
   });
 
   it("refuse un token kes_ bien formé mais inconnu (401 indistinguable, audit mcp.auth_failed)", async () => {

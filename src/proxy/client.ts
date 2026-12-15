@@ -1,9 +1,8 @@
 import { request as httpRequest, type IncomingMessage, type RequestOptions } from "node:http";
 import { request as httpsRequest } from "node:https";
 import type { Writable } from "node:stream";
-import type { Db, DbClient } from "../db/client.js";
+import type { Db } from "../db/client.js";
 import { append } from "../security/audit.js";
-import { GITEA_SECRET_CONTEXT, decryptSecret } from "../security/crypto.js";
 import {
   AllowlistViolationError,
   assertRedirectLocationAllowed,
@@ -24,19 +23,17 @@ import {
  * depuis la liste d'autorisation (jamais depuis une URL fournie par un
  * client), résout et épingle l'hôte (anti-SSRF), utilise le secret déchiffré
  * de la vue runtime et injecte `Authorization: Bearer …` ou `Basic …` selon
- * le mode du connecteur lorsqu'il existe.
- * Le chemin historique sans vue dynamique relit encore `gitea_token` afin de
- * préserver les appelants existants. Le client applique timeout et taille, ne
+ * le mode du connecteur. Un connecteur inconnu est refusé : aucune
+ * destination par défaut. Le client applique timeout et taille, ne
  * suit jamais les redirections, et écrit chaque appel dans le journal d'audit
  * chaîné (actor = id du jeton appelant, action = proxy.call, payload
  * method/path/status, expurgé de tout secret).
  */
 
-export const GITEA_TOKEN_CONFIG_KEY = "gitea_token";
 export const PROXY_AUDIT_ACTION = "proxy.call";
 export const PROXY_STREAM_AUDIT_ACTION = "proxy.stream";
 
-/** Erreur générique du proxy : ne révèle ni secret, ni corps Gitea non filtré. */
+/** Erreur générique du proxy : ne révèle ni secret, ni corps distant non filtré. */
 export class ProxyError extends Error {
   readonly status: number;
   readonly body: Buffer | undefined;
@@ -51,15 +48,18 @@ export class ProxyError extends Error {
 export interface ProxyContext {
   /** Vue canonique, remplacée à chaud après chaque rechargement de config. */
   connectors?: readonly ConnectorConfig[];
-  /** Compatibilité des appelants historiques mono-Gitea. */
-  allowlist: ProxyAllowlist;
   db: Db;
-  /** Clé maître (KESO_MASTER_KEY) utilisée pour déchiffrer le secret Gitea. */
+  /** Clé maître (KESO_MASTER_KEY) des secrets chiffrés de la configuration. */
   masterKey: Buffer;
   /** Résolveur DNS injectable (tests) ; par défaut dns.promises.lookup. */
   lookup?: LookupAllFn;
-  /** Limite de taille de la réponse ; par défaut allowlist.maxBodyBytes. */
+  /** Limite de taille de la réponse ; par défaut celle du connecteur. */
   maxBodyBytes?: number;
+}
+
+/** Contexte d'une requête : la liste d'autorisation compilée de son connecteur. */
+interface RequestContext extends ProxyContext {
+  allowlist: ProxyAllowlist;
 }
 
 export interface ProxyResponse {
@@ -79,34 +79,6 @@ export function normalizeMethod(method: string): string {
   return upper;
 }
 
-/**
- * Lit le secret Gitea dans la table `config` (clé `gitea_token`) sous forme
- * d'enveloppe chiffrée, puis le déchiffre avec la clé maître et le contexte
- * d'usage `config:gitea_token`. Aucun secret en dur, aucune valeur de secours.
- */
-export async function readGiteaToken(db: DbClient, masterKey: Buffer): Promise<string> {
-  const rows = await db.query<{ value: unknown }>(
-    "SELECT value FROM config WHERE key = $1",
-    [GITEA_TOKEN_CONFIG_KEY],
-  );
-  const row = rows[0];
-  const value = row?.value;
-  const encrypted =
-    typeof value === "string"
-      ? value
-      : typeof value === "object" && value !== null && "encrypted" in value
-        ? value.encrypted
-        : undefined;
-  if (typeof encrypted !== "string" || encrypted === "") {
-    throw new ProxyError("gitea_token_not_configured");
-  }
-  try {
-    return decryptSecret(encrypted, masterKey, GITEA_SECRET_CONTEXT);
-  } catch {
-    throw new ProxyError("gitea_token_unavailable");
-  }
-}
-
 /** En-tête `Authorization` d'un connecteur selon son mode (bearer ou basic). */
 export function connectorAuthorization(connector: ConnectorConfig): string | null {
   if (connector.secret === null) return null;
@@ -122,7 +94,7 @@ export function targetHostHeader(target: URL): string {
 }
 
 interface SendOptions {
-  ctx: ProxyContext;
+  ctx: RequestContext;
   target: URL;
   address: string;
   method: string;
@@ -342,26 +314,27 @@ function sendStream(
 }
 
 /**
- * Transfère un appel signé vers le connecteur Gitea par défaut.
+ * Transfère un appel signé vers un connecteur configuré.
  *
- * @param ctx contexte du proxy (allowlist, base, clé maître)
+ * @param ctx contexte du proxy (connecteurs, base, clé maître)
  * @param actor identité auditée : l'id du jeton Keso appelant
+ * @param connectorId connecteur visé ; inconnu = refus
  * @param method méthode HTTP (liste connue)
  * @param path chemin + query, validé contre la liste d'autorisation
  * @param body corps optionnel de la requête
  *
- * Retourne la réponse Gitea (statut + en-têtes + corps) pour tout statut
+ * Retourne la réponse du service (statut + en-têtes + corps) pour tout statut
  * HTTP, y compris les erreurs 4xx/5xx. Lève ProxyError pour un refus de la
  * liste d'autorisation, un refus anti-SSRF, un timeout ou une erreur réseau.
  * Chaque appel (y compris refusé) écrit une entrée d'audit `proxy.call`.
  */
-export async function forward(
+export async function forwardToConnector(
   ctx: ProxyContext,
   actor: string,
+  connectorId: string,
   method: string,
   path: string,
   body?: string | Buffer,
-  connectorId = "gitea",
 ): Promise<ProxyResponse> {
   let auditedMethod = method;
   let status = 0;
@@ -369,15 +342,11 @@ export async function forward(
   try {
     // Une requête conserve le même connecteur pendant tout son cycle, même si
     // le cache de configuration est rechargé en parallèle pour la suivante.
-    const connector = ctx.connectors?.find((candidate) => candidate.id === connectorId);
-    if (ctx.connectors !== undefined && connector === undefined) {
-      throw new AllowlistViolationError("connector_not_allowed");
-    }
-    if (ctx.connectors !== undefined) validatePath(ctx.connectors, connectorId, path);
-    const requestContext: ProxyContext = {
-      ...ctx,
-      allowlist: connector === undefined ? ctx.allowlist : connectorAllowlist(connector),
-    };
+    const connectors = ctx.connectors ?? [];
+    const connector = connectors.find((candidate) => candidate.id === connectorId);
+    if (connector === undefined) throw new AllowlistViolationError("connector_not_allowed");
+    validatePath(connectors, connectorId, path);
+    const requestContext: RequestContext = { ...ctx, allowlist: connectorAllowlist(connector) };
     const httpMethod = normalizeMethod(method);
     auditedMethod = httpMethod;
     if (body !== undefined && Buffer.byteLength(body) > requestContext.allowlist.maxBodyBytes) {
@@ -393,9 +362,7 @@ export async function forward(
     if (address === undefined) {
       throw new AllowlistViolationError("dns");
     }
-    const authorization = connector === undefined
-      ? `token ${await readGiteaToken(requestContext.db, requestContext.masterKey)}`
-      : connectorAuthorization(connector);
+    const authorization = connectorAuthorization(connector);
     const response = await sendRequest({
       ctx: requestContext,
       target,
@@ -429,18 +396,6 @@ export async function forward(
       ...(refused !== undefined ? { refused } : {}),
     });
   }
-}
-
-/** API explicite pour les futurs outils rattachés à un connecteur donné. */
-export function forwardToConnector(
-  ctx: ProxyContext,
-  actor: string,
-  connectorId: string,
-  method: string,
-  path: string,
-  body?: string | Buffer,
-): Promise<ProxyResponse> {
-  return forward(ctx, actor, method, path, body, connectorId);
 }
 
 /** Variante sans buffer : transfère un GET ou POST signé vers un Writable borné. */

@@ -18,11 +18,6 @@ logs :
 ```dotenv
 DATABASE_URL=postgresql://keso:<mot-de-passe-url-encode>@10.0.0.32:5432/keso
 KESO_MASTER_KEY=<openssl rand -base64 32>
-KESO_GITEA_HOST=10.0.0.30
-KESO_GITEA_PORT=3000
-KESO_GITEA_SCHEME=http
-KESO_PROXY_PATH_ALLOWLIST=/api/v1/
-KESO_PROXY_TIMEOUT_MS=10000
 PORT=3000
 KESO_BIND_HOST=0.0.0.0
 KESO_DASHBOARD_AUTH=proxy-trust
@@ -41,9 +36,10 @@ distinct, aléatoire et contenir au moins 32 caractères. **Poser
 le (re)démarrage** : la liste est fail-closed, donc un redémarrage sans cette
 variable ne laisse aucun administrateur — plus d'accès à `/api/config`, plus
 aucune émission de jeton `config:write` depuis le dashboard, et plus aucun
-bootstrap du secret Gitea (`POST /api/bootstrap/secret-gitea` répond `403
-forbidden` à toute session non admin ; sans admin configuré, personne ne peut
-bootstraper ce secret). En `proxy-trust`
+ajout de connecteur ni de secret de service. Aucun service n'est configuré
+par variable d'environnement : Gitea, Venice et les autres s'ajoutent dans
+**Connecteurs** (les anciennes variables `KESO_GITEA_*` ne servent plus qu'à
+reprendre une installation qui n'a jamais enregistré de connecteurs). En `proxy-trust`
 (Authelia), chaque entrée est la valeur exacte de `Remote-User` — le nom
 d'utilisateur Authelia, pas forcément une adresse e-mail ; en
 `cloudflare-access`, c'est l'e-mail du JWT. La liste se modifie aussi à chaud
@@ -203,10 +199,9 @@ sudo install -m 0755 scripts/mcp-stdio-proxy.mjs /usr/local/bin/keso-mcp-proxy
 Puis dans l'app (Capabilities → Connecteurs → Your MCP servers → New MCP,
 type stdio) : commande `keso-mcp-proxy` (le script lit `/etc/keso/mcp-client.env`
 par défaut ; aucun argument secret). Attacher aux agents (onglet MCP) ; les
-outils `gitea.*` apparaissent au prochain start de l'agent.
+outils autorisés par le jeton apparaissent au prochain start de l'agent.
 
-Testé : `initialize`, `tools/list` (10 outils), `tools/call gitea.repos.list`
-via le pont stdio → HTTP.
+Testé : `initialize`, `tools/list`, `tools/call` via le pont stdio → HTTP.
 
 ## Exposer Keso comme serveur MCP dans Timon (vault fonctionnel)
 
@@ -219,18 +214,26 @@ utilise `Host` et ne tient compte de `X-Forwarded-Proto` que si la requête vien
 d'un proxy déclaré dans `KESO_PROXY_TRUST_IPS`. Le port 3000 de l'hôte Keso
 n'est joignable que depuis `.100`.
 
-1. Créer un jeton dédié (scopes = tous les `tool:gitea.*` listés par `GET /api/tools`) :
-   `POST /api/tokens {"name":"timon-mcp","scopes":["tool:gitea.repos.list", …]}` — le
+1. Créer un jeton dédié (scopes = les `requiredScope` voulus de `GET /api/tools`,
+   par exemple ceux des opérations Gitea cochées) :
+   `POST /api/tokens {"name":"timon-mcp","scopes":["tool:operation.<empreinte>", …]}` — le
    jeton n'est renvoyé qu'une fois, le stocker masqué côté Timon.
 2. Déclarer le serveur dans Timon (`timon mcp put` / `mcp_server_put`) :
    `id: "keso"`, `transport: { type: "http", url: "https://keso.example.com/mcp",
    headers: { Authorization: "Bearer kes_…" } }` — Timon masque la valeur (`***`).
 3. L'attacher à un agent : `agent_update` avec `mcp_servers` = **liste complète**
    (ex. `["obsidian-vault", "keso"]`) ou depuis la page Agents de l'app. Les outils
-   `gitea.*` apparaissent dans le prochain spawn de l'agent.
+   autorisés apparaissent dans le prochain spawn de l'agent.
 
-Vérifié : `initialize` → `serverInfo keso 0.1.0`, `tools/list` → les 10 outils
-`gitea.*`, 401 sans Bearer. DNS interne requis : `keso.example.com` → 10.0.0.100.
+Vérifié : `initialize` → `serverInfo keso 0.1.0`, `tools/list` → les outils du
+jeton, 401 sans Bearer. DNS interne requis : `keso.example.com` → 10.0.0.100.
+
+Les dix outils Gitea écrits à la main des premières versions (`gitea.repos.get`,
+`gitea.issues.create`…) n'existent plus : Gitea est un connecteur comme les
+autres. Dans **Connecteurs**, lancer la recherche OpenAPI sur le connecteur
+`gitea` (description `/swagger.v1.json`), cocher les opérations voulues,
+enregistrer, puis accorder leurs scopes au jeton du client MCP dans **Jetons**.
+Les noms d'outils suivent les `operationId` de Gitea (ex. `gitea.repoget`).
 
 ## Gérer les jetons Keso (`kes_`)
 
@@ -274,7 +277,7 @@ Content-Type: application/json
 
 {
   "name": "client-exemple",
-  "scopes": ["tool:gitea.repos.list"]
+  "scopes": ["tool:connector.gitea.call"]
 }
 ```
 
@@ -293,8 +296,8 @@ Content-Type: application/json
 
 {
   "scopes": [
-    "tool:gitea.repos.list",
-    "tool:gitea.issues.list"
+    "tool:connector.gitea.call",
+    "tool:operation.<empreinte>"
   ]
 }
 ```
@@ -394,12 +397,10 @@ liste des clés inscrite dans l'événement d'audit `config.update`.
 
 Les secrets du proxy et des connecteurs sont write-only : la page indique
 seulement qu'ils existent, laisse leurs champs mot de passe vides et ne les
-relit jamais. Saisir une valeur uniquement pour la remplacer. Le connecteur
-`gitea` est obligatoire et ne peut pas être supprimé. La carte **Bootstrap du
-secret Gitea** de la section Configuration n'est proposée qu'à une session
-admin (permission `config:write` de `/api/me`) : elle appelle
-`POST /api/bootstrap/secret-gitea`, réservé au rôle `admin` côté serveur
-(`403` sinon), tant qu'aucun secret Gitea n'est configuré. Après application,
+relit jamais. Saisir une valeur uniquement pour la remplacer. Aucun connecteur
+n'est obligatoire : tous peuvent être supprimés, et Keso démarre sans aucun
+service (catalogue MCP vide). Un connecteur et son secret s'ajoutent dans la
+même requête `PUT /api/config`, réservée à une session `config:write`. Après application,
 contrôler la section **Audit récent**, qui lit les cent dernières entrées
 avec `GET /api/audit?limit=100` tout en vérifiant la chaîne complète.
 
@@ -616,7 +617,7 @@ branches.
 
 Option recommandée, révocable indépendamment du mot de passe : depuis la
 session Gitea personnelle, créer un personal access token limité aux droits
-nécessaires aux outils `gitea.*`, puis ouvrir `/config`, éditer le connecteur
+nécessaires aux opérations Gitea cochées, puis ouvrir `/config`, éditer le connecteur
 `gitea`, choisir **Bearer token**, coller le token dans le champ write-only et
 appliquer. Pour Basic, choisir **Login + mot de passe**, saisir
 `<USERNAME_GITEA_PERSONNEL>` et le mot de passe personnel ; cette option lie la
@@ -648,9 +649,9 @@ Reporter dans le payload toutes les autres entrées renvoyées par
 `GET /api/config`; l'exemple abrégé ne doit pas servir à les supprimer.
 
 Après le `PUT`, vérifier que la réponse masque le secret, ouvrir une nouvelle
-session MCP et lancer `tools/list`. Les outils `gitea.*` et `gitea.call` doivent
-rester présents. Appeler ensuite `gitea.user.get` avec un jeton Keso portant
-`tool:gitea.user.get` et vérifier que l'identité retournée est
+session MCP et lancer `tools/list`. Les outils du connecteur `gitea` doivent
+rester présents. Appeler ensuite `gitea.call` (`GET /api/v1/user`) avec un jeton
+Keso portant `tool:connector.gitea.call` et vérifier que l'identité retournée est
 `<USERNAME_GITEA_PERSONNEL>` : `tools/list` seul valide le catalogue, pas les
 identifiants sortants. Une fois ce contrôle réussi, révoquer l'ancien token
 `keso-deploy` dans Gitea sans supprimer le compte. Ne jamais committer, journaliser

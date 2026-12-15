@@ -1,11 +1,7 @@
-/** Frontière du proxy Gitea soumis aux listes d'autorisation. */
+/** Frontière du proxy multi-connecteurs soumis aux listes d'autorisation. */
 export {
   AllowlistViolationError,
-  DEFAULT_GITEA_HOST,
-  DEFAULT_GITEA_PORT,
-  DEFAULT_GITEA_SCHEME,
   DEFAULT_MAX_BODY_BYTES,
-  DEFAULT_PATH_ALLOWLIST,
   DEFAULT_TIMEOUT_MS,
   CONNECTOR_ID_PATTERN,
   assertRedirectLocationAllowed,
@@ -13,10 +9,7 @@ export {
   defaultLookupAll,
   isBlockedIp,
   isValidConfiguredHost,
-  loadConnectors,
-  loadProxyAllowlist,
   normalizeHostname,
-  parsePathAllowlist,
   resolveTargetAddresses,
   resolveTargetUrl,
   validatePath,
@@ -30,14 +23,11 @@ export {
   type ValidatedPath,
 } from "./allowlist.js";
 export {
-  GITEA_TOKEN_CONFIG_KEY,
   PROXY_AUDIT_ACTION,
   ProxyError,
-  forward,
   forwardToConnector,
   connectorAuthorization,
   normalizeMethod,
-  readGiteaToken,
   type ProxyContext,
   type ProxyResponse,
 } from "./client.js";

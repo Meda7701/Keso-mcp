@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Db } from "../../src/db/client.js";
 import { discover } from "../../src/discovery/index.js";
-import { connectorAllowlist, type ConnectorConfig } from "../../src/proxy/allowlist.js";
+import type { ConnectorConfig } from "../../src/proxy/allowlist.js";
 import { forwardToConnector, type ProxyContext } from "../../src/proxy/client.js";
 import type * as ProxyModule from "../../src/proxy/client.js";
 
@@ -11,7 +11,7 @@ vi.mock("../../src/proxy/client.js", async (original) => ({
 const forward = vi.mocked(forwardToConnector);
 const connector: ConnectorConfig = { id: "pets", scheme: "https", host: "registered.test", port: 443,
   pathPatterns: ["/api/"], timeoutMs: 90_000, maxBodyBytes: 10_000_000, secret: "private-token" };
-const ctx: ProxyContext = { connectors: [connector], allowlist: connectorAllowlist(connector), db: {} as Db, masterKey: Buffer.alloc(32) };
+const ctx: ProxyContext = { connectors: [connector], db: {} as Db, masterKey: Buffer.alloc(32) };
 const document = { openapi: "3.0.0", servers: [{ url: "https://evil.test/api" }], paths: { "/pets": { get: {} } } };
 const ok = (value: unknown = document) => ({ status: 200, headers: {}, body: Buffer.from(JSON.stringify(value)) });
 beforeEach(() => { forward.mockReset(); forward.mockResolvedValue({ status: 404, headers: {}, body: Buffer.alloc(0) }); });

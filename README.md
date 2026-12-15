@@ -88,8 +88,6 @@ la configuration TypeScript.
 | --- | --- | --- |
 | `DATABASE_URL` | oui | URL PostgreSQL de la base dédiée `keso`. |
 | `KESO_MASTER_KEY` | oui | Clé maître de 32 octets, encodée en base64, utilisée pour AES-256-GCM. Elle ne doit jamais être stockée en base. |
-| `KESO_GITEA_HOST` | oui | Hôte Gitea autorisé, sans schéma ni chemin, par exemple `10.0.0.30`. |
-| `KESO_GITEA_PORT` | oui | Port Gitea autorisé, par exemple `3000`. |
 | `PORT` | non | Port d'écoute HTTP de Keso ; valeur par défaut : `3000`. |
 | `KESO_BIND_HOST` | non | Interface d'écoute interne ; valeur par défaut : `0.0.0.0`. |
 | `KESO_DASHBOARD_AUTH` | non | `deny` (défaut), `proxy-trust` pour le déploiement privé, ou `cloudflare-access`. |
@@ -99,6 +97,13 @@ la configuration TypeScript.
 | `KESO_CF_ACCESS_AUD` | oui en `cloudflare-access` | Audience de l'application Cloudflare Access, exigée dans le JWT signé. |
 | `KESO_CF_ALLOWED_EMAILS` | oui en `cloudflare-access` | Liste d'adresses autorisées, séparées par des virgules. |
 | `KESO_DASHBOARD_ADMIN_EMAILS` | non | Identités recevant le rôle `admin` (e-mail, ou en `proxy-trust` la valeur exacte de `Remote-User`), séparées par des virgules, normalisées en minuscules. Absente ou vide = aucun admin (fail-closed). |
+
+Aucun service n'est intégré au code : Gitea, Venice ou toute autre API sont des
+connecteurs ajoutés dans le dashboard (**Connecteurs**). Sans connecteur, Keso
+démarre et ne publie aucun outil. Les variables `KESO_GITEA_*` des premières
+versions ne sont plus nécessaires ; si elles sont encore posées et qu'aucune
+liste de connecteurs n'est enregistrée, elles sont reprises une fois en
+connecteur `gitea` ordinaire (voir [`docs/architecture.md`](docs/architecture.md)).
 
 En production, les secrets sont injectés par le gestionnaire de secrets de
 l'environnement et le service n'est joignable qu'au travers du reverse proxy

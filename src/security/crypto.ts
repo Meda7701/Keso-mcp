@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 
 /**
- * Chiffrement AES-256-GCM des secrets (ex. le jeton Gitea dans config).
+ * Chiffrement AES-256-GCM des secrets (ex. le secret d'un connecteur dans config).
  *
  * La clé maître ne vient que de KESO_MASTER_KEY (32 octets encodés en base64) :
  * elle n'est jamais persistée en base, ni loggée, ni incluse dans une erreur.
@@ -16,9 +16,6 @@ export const KEY_VERSION = 1;
 export const MASTER_KEY_BYTES = 32;
 const IV_LENGTH = 12; // nonce 96 bits, unique par chiffrement
 const TAG_LENGTH = 16; // tag d'authentification 128 bits
-
-/** Contexte d'usage du secret Gitea stocké dans la table config. */
-export const GITEA_SECRET_CONTEXT = "config:gitea_token";
 
 /** AAD canonique d'un secret de connecteur. L'id est validé par la config. */
 export function connectorSecretContext(connectorId: string): string {
