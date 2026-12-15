@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/keso-banner.jpg" alt="Keso MCP, serveur MCP multi-connecteurs"></p>
+
 # Keso
 
 Keso est un serveur MCP avec un dashboard permettant de connecter differants instance

@@ -181,12 +181,12 @@ const configurationPanel = panel(
 export const dashboardHtml = `<!doctype html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark"><title>Keso — administration</title>
-<link rel="icon" type="image/svg+xml" href="/assets/keso.svg">
+<link rel="icon" type="image/png" href="/assets/keso-icon.png">
 <link rel="stylesheet" href="/dashboard.css"></head>
 <body><a class="skip-link" href="#main-content">Aller au contenu</a>
 <div class="app">
 <aside id="sidebar" class="sidebar" aria-label="Sections du dashboard">
-<div class="sidebar-head"><a class="brand" href="#/vue-ensemble" aria-label="Keso, vue d’ensemble">keso<span aria-hidden="true">MCP</span></a><button id="nav-close" class="button ghost small nav-close" type="button" aria-label="Fermer le menu">Fermer</button></div>
+<div class="sidebar-head"><a class="brand" href="#/vue-ensemble" aria-label="Keso, vue d’ensemble"><img src="/assets/keso-logo.png" alt="" width="28" height="28">keso<span aria-hidden="true">MCP</span></a><button id="nav-close" class="button ghost small nav-close" type="button" aria-label="Fermer le menu">Fermer</button></div>
 <nav class="side-nav" aria-label="Navigation principale">${navLinks}</nav>
 <div class="sidebar-foot"><strong id="sidebar-user">…</strong><span id="auth-mode" class="status-badge neutral" role="status" aria-live="polite">Authentification…</span></div>
 </aside>

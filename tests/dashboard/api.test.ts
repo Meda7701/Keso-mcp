@@ -255,7 +255,7 @@ describe("dashboard API protégée par le provider configuré", () => {
 
   it("sert la police et l'icône aux sessions authentifiées, hors journal d'audit", async () => {
     const { baseUrl, headers, audit } = await createFixture();
-    for (const [path, contentType] of [["/assets/archivo.woff2", "font/woff2"], ["/assets/keso.svg", "image/svg+xml"]] as const) {
+    for (const [path, contentType] of [["/assets/archivo.woff2", "font/woff2"], ["/assets/keso-icon.png", "image/png"], ["/assets/keso-logo.png", "image/png"]] as const) {
       expect((await fetch(`${baseUrl}${path}`)).status).toBe(401);
       const asset = await fetch(`${baseUrl}${path}`, { headers });
       expect(asset.status).toBe(200);
@@ -264,7 +264,7 @@ describe("dashboard API protégée par le provider configuré", () => {
       expect((await asset.arrayBuffer()).byteLength).toBeGreaterThan(0);
     }
     expect(audit).toHaveLength(0);
-    for (const path of ["/assets/", "/assets/archivo-OFL.txt", "/assets/..%2fpackage.json", "/assets/toString"]) {
+    for (const path of ["/assets/", "/assets/archivo-OFL.txt", "/assets/keso.svg", "/assets/..%2fpackage.json", "/assets/toString"]) {
       expect((await fetch(`${baseUrl}${path}`, { headers })).status).toBe(404);
     }
   });

@@ -60,7 +60,7 @@ table,.state,.mono,time{font-variant-numeric:tabular-nums}
 .sidebar{position:sticky;z-index:30;top:0;display:flex;height:100vh;flex-direction:column;overflow:hidden auto;border-right:1px solid var(--line);background:var(--side);color:var(--side-text)}
 .sidebar-head{display:flex;height:52px;flex:0 0 auto;align-items:center;justify-content:space-between;padding:0 .75rem 0 1rem;border-bottom:1px solid var(--line)}
 .brand{display:flex;align-items:center;gap:.55rem;color:var(--text);font-size:1.07rem;font-weight:650;letter-spacing:-.01em}
-.brand::before{width:20px;height:20px;border-radius:5px;background:radial-gradient(circle,#18181b 0 3.5px,var(--keso) 4.2px);content:""}
+.brand img{width:28px;height:28px;border-radius:6px;object-fit:cover}
 .brand span{margin-left:.1rem;padding:.05rem .4rem;border:1px solid var(--line);border-radius:999px;color:var(--muted);font-size:.72rem;font-weight:500;letter-spacing:0}
 .side-nav{padding:.75rem .5rem}
 .nav-group+.nav-group{margin-top:1.1rem}

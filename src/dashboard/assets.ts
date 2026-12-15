@@ -7,7 +7,8 @@ import { readFile } from "node:fs/promises";
  */
 const ASSETS: Readonly<Record<string, { file: string; contentType: string }>> = {
   "/assets/archivo.woff2": { file: "archivo.woff2", contentType: "font/woff2" },
-  "/assets/keso.svg": { file: "keso.svg", contentType: "image/svg+xml" },
+  "/assets/keso-icon.png": { file: "keso-icon.png", contentType: "image/png" },
+  "/assets/keso-logo.png": { file: "keso-logo.png", contentType: "image/png" },
 };
 
 export function isDashboardAsset(path: string): boolean {
