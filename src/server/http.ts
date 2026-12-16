@@ -307,6 +307,7 @@ async function routeRequest(deps: KesoServerDeps, limiter: FixedWindowRateLimite
     if (deps.dynamicConfig !== undefined) {
       const config = await deps.dynamicConfig.get();
       deps.proxy.connectors = config.connectors;
+      deps.profiles = config.profiles;
       dashboardAuth = config.dashboardAuth;
       corsAllowedOrigin = config.corsAllowedOrigin ?? undefined;
       mcpRateLimit = { limit: config.mcpRateLimit, windowMs: config.mcpRateWindowMs };

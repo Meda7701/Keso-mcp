@@ -20,6 +20,7 @@ let availableScopes=null;
 let sessionPermissions=[];
 let connectors=[];
 let catalog=[];
+let profiles=[];
 let tokens=[];
 let auditEntries=[];
 
@@ -88,7 +89,14 @@ const toolsById=new Map();
 const routes=new Map();
 const cables=new Map();
 function serviceOf(tool){const name=tool.name||tool.toolId;return name.split('.')[0]}
-function cableClass(service){return service==='admin'?'cable-admin':cables.has(service)?'cable-'+cables.get(service):''}
+function cableClass(service){return service==='admin'?'cable-admin':service==='profils'?'cable-profile':cables.has(service)?'cable-'+cables.get(service):''}
+function profileOf(scope){return profiles.find(profile=>profile.scope===scope)}
+/** Droits effectifs : chaque profil est remplacé par ses outils, comme côté serveur. */
+function effectiveScopes(scopes){
+  const out=new Set();
+  scopes.forEach(scope=>{if(scope.startsWith('profile:')){const profile=profileOf(scope);(profile?profile.scopes:[]).forEach(granted=>out.add(granted))}else out.add(scope)});
+  return [...out];
+}
 function indexServices(){
   toolsByScope.clear();toolsById.clear();routes.clear();cables.clear();
   connectors.forEach(connector=>(connector.operations||[]).forEach(op=>routes.set(connector.id+'.'+op.name,op.method+' '+op.path)));
@@ -102,6 +110,10 @@ function indexServices(){
 /** Ce qu'ouvre un scope : service, nom lisible et description de l'outil. */
 function describeScope(scope){
   if(scope==='config:write')return {service:'admin',name:scope,detail:'Modifier toute la configuration de Keso'};
+  if(scope.startsWith('profile:')){
+    const profile=profileOf(scope);
+    return {service:'profils',name:profile?profile.name:scope.slice(8),detail:profile?plural(profile.scopes.length,'outil','outils'):'Profil supprimé : n’ouvre plus rien'};
+  }
   const tools=toolsByScope.get(scope);
   if(tools===undefined)return {service:null,name:scope,detail:''};
   return {service:serviceOf(tools[0]),name:tools.map(tool=>tool.name||tool.toolId).join(', '),detail:tools.map(tool=>routes.get(tool.name)||tool.description||'').filter(Boolean).join(', ')};
@@ -111,7 +123,7 @@ function groupByService(scopes){
   scopes.map(scope=>({scope,...describeScope(scope)})).forEach(item=>{if(!groups.has(item.service))groups.set(item.service,[]);groups.get(item.service).push(item)});
   return groups;
 }
-function serviceTitle(service){return service===null?'Hors catalogue':service==='admin'?'Administration de Keso':service}
+function serviceTitle(service){return service===null?'Hors catalogue':service==='admin'?'Administration de Keso':service==='profils'?'Profils':service}
 
 /* Panneau de brassage */
 function bayEnd(className,href,title,detail,key){
@@ -125,7 +137,7 @@ function renderPatchbay(){
   const bay=byId('patchbay');
   const active=tokens.filter(token=>!token.revokedAt);
   const shown=active.slice(0,BAY_LIMIT);
-  const reach=shown.map(token=>{const groups=groupByService(token.scopes);groups.delete(null);return groups});
+  const reach=shown.map(token=>{const groups=groupByService(effectiveScopes(token.scopes));groups.delete(null);return groups});
   const services=[...cables.keys()];
   if(reach.some(groups=>groups.has('admin')))services.push('admin');
   bay.replaceChildren();
@@ -220,11 +232,11 @@ function scopeOptions(selected,name){
   }
   return picker;
 }
-async function loadScopes(){catalog=(await requestJson('/api/tools')).tools;availableScopes=[];refreshServices()}
+async function loadScopes(){const body=await requestJson('/api/tools');catalog=body.tools;profiles=body.profiles||[];availableScopes=[];refreshServices();renderProfiles()}
 function renderScopes(){
   const target=byId('scopes');
   const checked=new Set([...target.querySelectorAll('input')].filter(input=>input.checked).map(input=>input.value));
-  availableScopes=[...toolsByScope.keys()];
+  availableScopes=[...profiles.map(profile=>profile.scope),...toolsByScope.keys()];
   const scopes=[...availableScopes,...(sessionPermissions.includes('config:write')?['config:write']:[])];
   target.replaceChildren(...scopeGroups(scopes,'scope',checked,true));
   if(scopes.length===0)target.appendChild(make('span','empty-inline','Aucun scope disponible.'));
@@ -260,7 +272,7 @@ async function loadTokens(){
   const target=byId('tokens');target.replaceChildren();accessCells.clear();
   byId('overview-tokens').textContent=String(tokens.filter(token=>!token.revokedAt).length);
   byId('tokens-status').textContent=tokens.length===0?'Aucun jeton':tokens.length+' jeton(s) affiché(s)';
-  renderPatchbay();
+  renderPatchbay();renderProfiles();
   if(loaded.has('audit'))renderAudit();
   if(tokens.length===0){target.appendChild(emptyRow(5,'Aucun jeton. Créez le premier ci-dessous.'));return}
   tokens.forEach(token=>{
@@ -292,6 +304,74 @@ function editTokenScopes(token,cell,actions){
     catch(error){showError(error);setBusy(button,false,'Enregistrer')}
   });
   actions.replaceChildren(save,actionButton('ghost','Annuler','',()=>loadTokens().catch(showError)));
+}
+
+/* Profils : lus par toute session, modifiés par PUT /api/config (config:write). */
+function canEditProfiles(){return sessionPermissions.includes('config:write')}
+function profileUsers(profile){return tokens.filter(token=>!token.revokedAt&&token.scopes.includes(profile.scope)).length}
+function renderProfiles(){
+  const target=byId('profiles');target.replaceChildren();
+  byId('new-profile').hidden=!canEditProfiles();
+  if(profiles.length===0){target.appendChild(make('li','empty-inline',canEditProfiles()?'Aucun profil. Créez-en un pour donner les mêmes outils à plusieurs jetons.':'Aucun profil.'));return}
+  profiles.forEach(profile=>{
+    const item=make('li','profile-item cable-profile');
+    const users=profileUsers(profile);
+    item.append(make('strong','',profile.name),make('code','',profile.scope),make('span','count',plural(profile.scopes.length,'outil','outils')+' · '+plural(users,'jeton','jetons')));
+    if(canEditProfiles()){
+      const actions=make('span','profile-actions');
+      actions.append(actionButton('ghost','Modifier','Modifier le profil '+profile.name,()=>openProfileEditor(profile)),
+        actionButton('danger','Supprimer','Supprimer le profil '+profile.name,button=>deleteProfile(profile,button)));
+      item.appendChild(actions);
+    }
+    target.appendChild(item);
+  });
+}
+function profileId(name){
+  const slug=name.toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,32);
+  return /^[a-z]/.test(slug)?slug:('p-'+slug).slice(0,32);
+}
+async function saveProfiles(next){
+  const body=await requestJson('/api/config',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({profiles:next.map(({id,name,scopes})=>({id,name,scopes}))})});
+  document.dispatchEvent(new CustomEvent('keso:config-updated',{detail:{config:body.config,reason:'update'}}));
+  await loadScopes();await loadTokens();
+}
+function openProfileEditor(profile){
+  const editor=byId('profile-editor');clearError();
+  const fields=make('div','fields');
+  const nameField=make('div','field');const nameLabel=make('label','','Nom');const name=make('input');
+  name.id='profile-name';nameLabel.htmlFor='profile-name';name.required=true;name.maxLength=80;name.value=profile?profile.name:'';name.placeholder='Blender complet';
+  nameField.append(nameLabel,name);
+  const idField=make('div','field');const idLabel=make('label','','Identifiant');const id=make('input');
+  id.id='profile-id';idLabel.htmlFor='profile-id';id.maxLength=32;id.pattern='[a-z][a-z0-9-]{0,31}';id.value=profile?profile.id:'';id.disabled=profile!==null;
+  const idHint=make('span','hint',profile?'Ne change pas : les jetons y font référence.':'Lettres minuscules, chiffres et tirets.');
+  idField.append(idLabel,id,idHint);
+  if(profile===null)name.addEventListener('input',()=>{if(!id.dataset.touched)id.value=profileId(name.value)});
+  id.addEventListener('input',()=>{id.dataset.touched='1'});
+  fields.append(nameField,idField);
+  const picker=make('fieldset','scope-picker');const legend=make('legend','','Outils du profil');
+  const grid=make('div','scope-grid');
+  const tools=[...toolsByScope.keys()];
+  grid.append(...scopeGroups(tools,'profile-scope',new Set(profile?profile.scopes:[]),true));
+  if(tools.length===0)grid.appendChild(make('span','empty-inline','Aucun outil : ajoutez d’abord un connecteur.'));
+  picker.append(legend,grid);
+  const actions=make('div','form-actions');
+  const save=actionButton('primary',profile?'Enregistrer le profil':'Créer le profil','',async button=>{
+    const value={id:profile?profile.id:id.value.trim(),name:name.value.trim(),scopes:[...grid.querySelectorAll('input:checked')].map(input=>input.value)};
+    if(value.name===''||!/^[a-z][a-z0-9-]{0,31}$/.test(value.id)){showError(new Error('Nom et identifiant valides requis.'));return}
+    if(profile===null&&profiles.some(item=>item.id===value.id)){showError(new Error('Un profil porte déjà cet identifiant.'));return}
+    setBusy(button,true);
+    try{await saveProfiles(profile?profiles.map(item=>item.id===profile.id?value:item):[...profiles,value]);editor.hidden=true;editor.replaceChildren()}
+    catch(error){showError(error);setBusy(button,false,profile?'Enregistrer le profil':'Créer le profil')}
+  });
+  actions.append(save,actionButton('ghost','Annuler','',()=>{editor.hidden=true;editor.replaceChildren()}));
+  editor.replaceChildren(fields,picker,actions);editor.hidden=false;name.focus();
+}
+async function deleteProfile(profile,button){
+  const users=profileUsers(profile);
+  const warning=users>0?' '+plural(users,'jeton perdra','jetons perdront')+' les outils de ce profil.':'';
+  if(!window.confirm('Supprimer le profil « '+profile.name+' » ?'+warning))return;
+  clearError();setBusy(button,true);
+  try{await saveProfiles(profiles.filter(item=>item.id!==profile.id))}catch(error){showError(error);setBusy(button,false,'Supprimer')}
 }
 
 /* Audit */
@@ -375,6 +455,7 @@ byId('copy-token').addEventListener('click',async()=>{
   try{await navigator.clipboard.writeText(byId('new-token-value').textContent);byId('copy-status').textContent='Jeton copié dans le presse-papiers.'}
   catch{const range=document.createRange();range.selectNodeContents(byId('new-token-value'));const selection=window.getSelection();if(selection){selection.removeAllRanges();selection.addRange(range)}byId('copy-status').textContent='Copie automatique indisponible : le jeton est sélectionné.'}
 });
+byId('new-profile').addEventListener('click',()=>openProfileEditor(null));
 refreshOnClick('refresh-tokens',loadTokens,'Actualiser');
 refreshOnClick('refresh-audit',loadAudit,'Actualiser');
 refreshOnClick('refresh-identity',loadIdentity,'Actualiser');

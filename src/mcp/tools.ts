@@ -6,6 +6,7 @@ import { connectorOperationTools } from "./operations.js";
 import type { Db } from "../db/client.js";
 import { forwardToConnector, type ProxyContext } from "../proxy/client.js";
 import { append } from "../security/audit.js";
+import type { ScopeProfile } from "../security/profiles.js";
 import { ScopeDeniedError, requireScope, type ValidatedToken } from "../security/tokens.js";
 import { connectorCallTool, scopeForToolId } from "./registry.js";
 
@@ -24,6 +25,8 @@ export const MCP_INLINE_MAX_BYTES = 256 * 1024;
 export interface ToolHandlerDeps {
   db: Db;
   proxy: ProxyContext;
+  /** Profils de droits de la configuration courante (scopes `profile:<id>`). */
+  profiles?: ScopeProfile[];
   /** Origin public de la requête MCP courante, sans chemin ni secret. */
   publicBaseUrl?: string;
 }
@@ -169,11 +172,16 @@ async function executeTool(
   }
 }
 
-/** Enregistre, pour chaque connecteur actif, son outil générique et ses opérations cochées. */
+/**
+ * Enregistre, pour chaque connecteur actif, les outils que le jeton peut
+ * appeler : ses opérations cochées et son outil générique, chacun seulement
+ * si le jeton (profils compris) en a le droit. Un client ne voit donc dans
+ * tools/list que ses propres outils.
+ */
 export function registerAllTools(server: McpServer, deps: ToolHandlerDeps, auth: ValidatedToken): void {
   // Une requête MCP voit un instantané de la configuration effective. Le
   // serveur est recréé à chaque requête HTTP, donc tools/list reflète dès la
-  // requête suivante tout ajout ou retrait de connecteur.
+  // requête suivante tout ajout ou retrait de connecteur, de droit ou de profil.
   for (const connector of [...(deps.proxy.connectors ?? [])]) {
     for (const operation of connectorOperationTools(connector)) {
       if (!auth.scopes.includes(scopeForToolId(operation.toolId))) continue;
@@ -183,6 +191,7 @@ export function registerAllTools(server: McpServer, deps: ToolHandlerDeps, auth:
           { connectorId: connector.id, operation: true }));
     }
     const tool = connectorCallTool(connector);
+    if (!auth.scopes.includes(scopeForToolId(tool.toolId))) continue;
     server.registerTool(
       tool.name,
       { title: tool.name, description: tool.description, inputSchema: tool.inputSchema },

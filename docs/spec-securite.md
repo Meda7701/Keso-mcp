@@ -41,6 +41,23 @@ droit sur un autre. Une opération cochée exige son propre
 `tool:operation.<empreinte>` et ne donne pas accès à `<id>.call`, ni l'inverse.
 Aucun outil n'est intégré au code pour un service particulier.
 
+`tools/list` est filtré par jeton : un outil (générique ou opération) dont le
+jeton n'a pas le scope n'apparaît pas dans la liste. Un appel direct
+`tools/call` d'un outil masqué est refusé et audité `mcp.tool_denied`.
+
+### Profils de droits
+
+Un profil est un ensemble nommé de scopes `tool:` (clé de configuration
+`scope_profiles`, au plus 50 profils de 500 scopes, identifiant
+`^[a-z][a-z0-9-]{0,31}$`). Un jeton le référence par le scope
+`profile:<id>`. Le profil est développé à chaque authentification : modifier
+ou supprimer un profil change aussitôt les droits des jetons qui le portent.
+Un profil inconnu ne donne aucun droit. Un profil ne peut contenir que des
+scopes `tool:` d'outils existants au moment de l'enregistrement, jamais
+`config:write` ni un autre profil. Seul un administrateur du dashboard
+(`PUT /api/config`) les modifie ; chaque modification est auditée
+`config.update`. Une valeur stockée invalide est lue comme une liste vide.
+
 ## Secrets des connecteurs
 
 Chaque secret de connecteur stocké dans `config` est chiffré avec AES-256-GCM. La clé maître

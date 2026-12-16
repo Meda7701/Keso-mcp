@@ -910,6 +910,39 @@ describe("dashboard API protégée par le provider configuré", () => {
     })).status).toBe(200);
   });
 
+  it("gère les profils de droits : saisie admin validée, attribution aux jetons, lecture pour tous", async () => {
+    const { baseUrl, headers, userHeaders, config, dynamicConfig, audit } = await createFixture();
+    config.set("connectors", [storedConnector("gitea"), storedConnector("forge")]);
+    dynamicConfig.invalidate();
+    const giteaScope = scopeForToolId("connector.gitea.call");
+    const put = (body: unknown, session = headers): Promise<Response> => fetch(`${baseUrl}/api/config`, {
+      method: "PUT", headers: { ...session, "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+
+    // Un outil hors catalogue, config:write ou un profil imbriqué sont refusés.
+    for (const scopes of [["tool:connector.absent.call"], [CONFIG_WRITE_SCOPE], ["profile:x"]]) {
+      expect((await put({ profiles: [{ id: "forge", name: "Forge", scopes }] })).status).toBe(400);
+    }
+    // Seul un admin enregistre des profils.
+    expect((await put({ profiles: [] }, userHeaders)).status).toBe(403);
+
+    const saved = await put({ profiles: [{ id: "forge", name: "Forge", scopes: [giteaScope] }] });
+    expect(saved.status).toBe(200);
+    expect(config.get("scope_profiles")).toEqual([{ id: "forge", name: "Forge", scopes: [giteaScope] }]);
+    expect(audit.some((entry) => entry.action === "config.update"
+      && JSON.stringify(entry.payload).includes("profiles"))).toBe(true);
+
+    // Toute session qui gère des jetons lit les profils, et peut les attribuer.
+    const catalog = await (await fetch(`${baseUrl}/api/tools`, { headers: userHeaders })).json() as { profiles: unknown };
+    expect(catalog.profiles).toEqual([{ id: "forge", name: "Forge", scope: "profile:forge", scopes: [giteaScope] }]);
+    const create = (scopes: string[]): Promise<Response> => fetch(`${baseUrl}/api/tokens`, {
+      method: "POST", headers: { ...userHeaders, "content-type": "application/json" },
+      body: JSON.stringify({ name: "agent", scopes }),
+    });
+    expect((await create(["profile:forge"])).status).toBe(201);
+    expect((await create(["profile:inconnu"])).status).toBe(400);
+  });
+
   it("réserve l'émission de config:write aux sessions admin (POST/PATCH /api/tokens)", async () => {
     const { baseUrl, headers, userHeaders, tokens, audit, config, dynamicConfig } = await createFixture();
     config.set("connectors", [storedConnector("gitea"), storedConnector("forge")]);

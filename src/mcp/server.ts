@@ -4,6 +4,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { CallToolRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { findToolDefinition, scopeForToolId } from "./registry.js";
 import { append } from "../security/audit.js";
+import { expandScopes } from "../security/profiles.js";
 import { validateToken, type ValidatedToken } from "../security/tokens.js";
 import { MCP_TOOL_DENIED_ACTION, registerAllTools, type ToolHandlerDeps } from "./tools.js";
 
@@ -38,13 +39,18 @@ export function extractBearerToken(authorization: string | undefined): string | 
   return match !== null ? (match[1] ?? null) : null;
 }
 
-/** Valide le jeton de la requête ; null en cas de refus (indistinguable). */
+/**
+ * Valide le jeton de la requête ; null en cas de refus (indistinguable).
+ * Les scopes renvoyés sont les droits effectifs : chaque `profile:<id>` est
+ * remplacé par les scopes du profil de la configuration courante.
+ */
 export async function authenticate(deps: McpDeps, request: IncomingMessage): Promise<ValidatedToken | null> {
   const presented = extractBearerToken(request.headers.authorization);
   if (presented === null) {
     return null;
   }
-  return validateToken(deps.db, presented);
+  const token = await validateToken(deps.db, presented);
+  return token === null ? null : { ...token, scopes: expandScopes(token.scopes, deps.profiles) };
 }
 
 /** Construit le serveur MCP de la requête, avec ses outils scopés par le jeton. */
@@ -98,12 +104,13 @@ export async function handleMcpRequest(
   await server.connect(transport);
   const onmessage = transport.onmessage;
   transport.onmessage = (message, extra) => {
-    // Hidden operations never reach a registered handler. Audit their denial
-    // before letting the SDK return its usual unknown-tool response.
+    // Tools outside the token's rights are not registered, so they never reach
+    // a handler. Audit their denial before letting the SDK return its usual
+    // unknown-tool response.
     if ("id" in message && "method" in message && message.method === "tools/call") {
       const call = CallToolRequestSchema.safeParse(message);
       const tool = call.success ? findToolDefinition(call.data.params.name, deps.proxy.connectors) : undefined;
-      if (tool?.toolId.startsWith("operation.")) {
+      if (tool !== undefined) {
         const scope = scopeForToolId(tool.toolId);
         if (!auth.scopes.includes(scope)) {
           void append(deps.db, auth.id, MCP_TOOL_DENIED_ACTION, tool.toolId, { scope })

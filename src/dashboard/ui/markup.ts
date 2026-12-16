@@ -153,9 +153,12 @@ const tokensPanel = panel(
   intro("Un jeton par agent ou par usage, avec seulement les outils dont il a besoin."),
   `<section class="block" aria-labelledby="tokens-title"><div class="block-head"><h2 id="tokens-title">Jetons émis</h2><button id="refresh-tokens" class="button ghost" type="button">Actualiser</button></div>
 <div class="table-wrap"><table class="responsive"><thead><tr><th>Nom</th><th>Accès</th><th>Créé le</th><th>Statut</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody id="tokens"><tr><td colspan="5" class="empty-state">Chargement des jetons…</td></tr></tbody></table></div><p id="tokens-status" class="sr-only" role="status" aria-live="polite"></p></section>
+<section class="block" aria-labelledby="profiles-title"><div class="block-head"><div><h2 id="profiles-title">Profils</h2><p>Un ensemble d’outils à donner à plusieurs jetons. Modifier un profil change aussitôt les droits de ses jetons.</p></div><button id="new-profile" class="button ghost" type="button" hidden>Nouveau profil</button></div>
+<div id="profile-editor" class="profile-editor" hidden></div>
+<ul id="profiles" class="profile-list" aria-live="polite"><li class="empty-inline">Chargement des profils…</li></ul></section>
 <section class="block" aria-labelledby="new-token-title"><div class="block-head"><h2 id="new-token-title">Créer un jeton</h2></div>
 <form id="token-form" class="token-form"><div class="field"><label for="token-name">Nom du jeton</label><input id="token-name" name="name" required maxlength="255" autocomplete="off" placeholder="Intégration CI"></div>
-<fieldset class="scope-picker"><legend>Outils autorisés</legend><div id="scopes" class="scope-grid" aria-live="polite"><span class="empty-inline">Chargement des scopes…</span></div></fieldset>
+<fieldset class="scope-picker"><legend>Profils et outils autorisés</legend><div id="scopes" class="scope-grid" aria-live="polite"><span class="empty-inline">Chargement des scopes…</span></div></fieldset>
 <div class="form-actions"><button id="create-token" class="button primary" type="submit">Créer le jeton</button></div></form>
 <div id="new-token" class="issued-token" role="status" aria-live="assertive" hidden><div><strong>Copiez ce jeton maintenant</strong><p>Il ne sera plus jamais affiché.</p></div><div class="token-secret"><code id="new-token-value"></code><button id="copy-token" class="button secondary" type="button">Copier</button></div><span id="copy-status" class="hint" aria-live="polite"></span></div></section>`,
 );

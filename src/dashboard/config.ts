@@ -6,7 +6,9 @@ import {
   type ConnectorConfig,
   type ProxyScheme,
 } from "../proxy/allowlist.js";
+import { listToolCatalog } from "../mcp/registry.js";
 import { appendWithClient } from "../security/audit.js";
+import { validateProfiles, type ScopeProfile } from "../security/profiles.js";
 import { connectorSecretContext, decryptSecret, encryptSecret } from "../security/crypto.js";
 import { LEGACY_DB_KEYS, legacyConnector } from "./legacy-gitea.js";
 import { parseAdminEmailsEnv, validateAdminEmails } from "./auth/admin-emails.js";
@@ -34,6 +36,7 @@ export interface DynamicConfigSnapshot {
   dashboardAdminEmails: string[];
   corsAllowedOrigin: string | null;
   connectors: ConnectorConfig[];
+  profiles: ScopeProfile[];
   mcpRateLimit: number;
   mcpRateWindowMs: number;
   apiRateLimit: number;
@@ -60,6 +63,7 @@ export interface PublicDynamicConfig {
   dashboardAdminEmails: string[];
   corsAllowedOrigin: string | null;
   connectors: PublicConnectorConfig[];
+  profiles: ScopeProfile[];
   mcpRateLimit: number;
   mcpRateWindowMs: number;
   apiRateLimit: number;
@@ -93,6 +97,7 @@ const DB_KEYS = {
   dashboardAdminEmails: "dashboard_admin_emails",
   corsAllowedOrigin: "cors_allowed_origin",
   connectors: "connectors",
+  profiles: "scope_profiles",
   mcpRateLimit: "mcp_rate_limit",
   mcpRateWindowMs: "mcp_rate_window_ms",
   apiRateLimit: "api_rate_limit",
@@ -227,6 +232,15 @@ function validateConnectors(connectors: readonly ConnectorConfig[]): ConnectorCo
   return validated;
 }
 
+function cloneProfiles(profiles: readonly ScopeProfile[]): ScopeProfile[] {
+  return profiles.map((profile) => ({ ...profile, scopes: [...profile.scopes] }));
+}
+
+/** Scopes du catalogue courant : un profil saisi ne peut viser qu'eux. */
+function catalogScopes(connectors: readonly ConnectorConfig[]): Set<string> {
+  return new Set(listToolCatalog(connectors).map((tool) => tool.requiredScope));
+}
+
 function cloneSnapshot(snapshot: DynamicConfigSnapshot): DynamicConfigSnapshot {
   return {
     ...snapshot,
@@ -234,6 +248,7 @@ function cloneSnapshot(snapshot: DynamicConfigSnapshot): DynamicConfigSnapshot {
     cloudflareAllowedEmails: [...snapshot.cloudflareAllowedEmails],
     dashboardAdminEmails: [...snapshot.dashboardAdminEmails],
     connectors: snapshot.connectors.map(cloneConnector),
+    profiles: cloneProfiles(snapshot.profiles),
   };
 }
 
@@ -265,6 +280,7 @@ function publicConfig(snapshot: DynamicConfigSnapshot): PublicDynamicConfig {
     dashboardAdminEmails: [...snapshot.dashboardAdminEmails],
     corsAllowedOrigin: snapshot.corsAllowedOrigin,
     connectors: snapshot.connectors.map(publicConnector),
+    profiles: cloneProfiles(snapshot.profiles),
     mcpRateLimit: snapshot.mcpRateLimit,
     mcpRateWindowMs: snapshot.mcpRateWindowMs,
     apiRateLimit: snapshot.apiRateLimit,
@@ -335,6 +351,7 @@ function baseline(options: DynamicConfigCacheOptions): DynamicConfigSnapshot {
     dashboardAdminEmails,
     corsAllowedOrigin,
     connectors: legacy === null ? [] : [legacy],
+    profiles: [],
     mcpRateLimit: parseIntegerEnv(env.KESO_MCP_RATE_LIMIT, 60, 1, 100_000, "KESO_MCP_RATE_LIMIT"),
     mcpRateWindowMs: parseIntegerEnv(env.KESO_MCP_RATE_WINDOW_MS, 60_000, 1_000, 3_600_000, "KESO_MCP_RATE_WINDOW_MS"),
     apiRateLimit: parseIntegerEnv(env.KESO_API_RATE_LIMIT, 120, 1, 100_000, "KESO_API_RATE_LIMIT"),
@@ -509,6 +526,7 @@ export class DynamicConfigCache {
     const candidate = cloneSnapshot(current);
     const persisted = new Map<string, unknown>();
     const changedKeys: string[] = [];
+    let profilesInput: unknown;
     const remember = (inputKey: keyof typeof DB_KEYS, value: unknown): void => {
       persisted.set(DB_KEYS[inputKey], value);
       changedKeys.push(inputKey);
@@ -532,6 +550,8 @@ export class DynamicConfigCache {
           if (value !== null && typeof value !== "string") throw new Error("corsAllowedOrigin must be a string or null");
           candidate.corsAllowedOrigin = value; remember("corsAllowedOrigin", value); break;
         case "connectors": candidate.connectors = connectorsFromInput(value, current.connectors); changedKeys.push("connectors"); break;
+        // Validé après la boucle, contre le catalogue des connecteurs finaux.
+        case "profiles": profilesInput = value; break;
         case "mcpRateLimit": candidate.mcpRateLimit = integer(value, key); remember("mcpRateLimit", candidate.mcpRateLimit); break;
         case "mcpRateWindowMs": candidate.mcpRateWindowMs = integer(value, key); remember("mcpRateWindowMs", candidate.mcpRateWindowMs); break;
         case "apiRateLimit": candidate.apiRateLimit = integer(value, key); remember("apiRateLimit", candidate.apiRateLimit); break;
@@ -539,6 +559,10 @@ export class DynamicConfigCache {
       }
     }
 
+    if (profilesInput !== undefined) {
+      candidate.profiles = validateProfiles(profilesInput, catalogScopes(candidate.connectors));
+      remember("profiles", candidate.profiles);
+    }
     const authChanged = authNeedsRebuild(persisted.keys(), candidate.dashboardAuthProvider);
     const hydrated = validateAndHydrate(candidate, this.initialDashboardAuth, !authChanged);
     // Toute écriture termine la migration en mémoire vers la clé canonique.
@@ -574,6 +598,14 @@ export class DynamicConfigCache {
       case DB_KEYS.apiRateLimit: snapshot.apiRateLimit = integer(row.value, row.key); break;
       case DB_KEYS.apiRateWindowMs: snapshot.apiRateWindowMs = integer(row.value, row.key); break;
       case DB_KEYS.connectors: break;
+      case DB_KEYS.profiles:
+        try {
+          snapshot.profiles = validateProfiles(row.value);
+        } catch {
+          // Liste illisible : aucun profil, donc aucun droit hérité (refus par défaut).
+          snapshot.profiles = [];
+        }
+        break;
     }
   }
 }

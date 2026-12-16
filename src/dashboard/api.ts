@@ -5,6 +5,7 @@ import { MAX_DOCUMENT_BYTES } from "../discovery/parse.js";
 import { listToolCatalog } from "../mcp/registry.js";
 import type { ProxyContext } from "../proxy/client.js";
 import { append, appendWithClient, fetchChain, verifyChainInDb } from "../security/audit.js";
+import { profileScope, type ScopeProfile } from "../security/profiles.js";
 import { createToken, normalizeScopes } from "../security/tokens.js";
 import type { AuthenticatedUser } from "./auth/types.js";
 import { isDashboardAsset, readDashboardAsset } from "./assets.js";
@@ -21,6 +22,8 @@ export interface DashboardDeps {
   db: Db;
   proxy: ProxyContext;
   dynamicConfig?: DynamicConfigCache;
+  /** Profils de droits de la configuration courante. */
+  profiles?: ScopeProfile[];
 }
 
 interface ListedToken {
@@ -100,28 +103,30 @@ function serializeHash(value: Buffer | null): string | null {
 
 function validateTokenInput(
   body: unknown,
-  proxy: ProxyContext,
+  deps: DashboardDeps,
 ): { name: string; scopes: string[] } | null {
   if (!isRecord(body) || typeof body.name !== "string" || body.name.trim() === "" || body.name.length > 255) {
     return null;
   }
-  const scopes = validateTokenScopes(body, proxy);
+  const scopes = validateTokenScopes(body, deps);
   if (scopes === null) {
     return null;
   }
   return { name: body.name.trim(), scopes };
 }
 
-function validateTokenScopes(body: unknown, proxy: ProxyContext): string[] | null {
+/** Scopes acceptés : outils du catalogue, profils existants et config:write. */
+function validateTokenScopes(body: unknown, deps: DashboardDeps): string[] | null {
   if (!isRecord(body)) {
     return null;
   }
   const scopes = normalizeScopes(body.scopes);
   const validScopes = new Set([
-    ...listToolCatalog(proxy.connectors).map((tool) => tool.requiredScope),
+    ...listToolCatalog(deps.proxy.connectors).map((tool) => tool.requiredScope),
+    ...(deps.profiles ?? []).map((profile) => profileScope(profile.id)),
     CONFIG_WRITE_SCOPE,
   ]);
-  return scopes !== null && scopes.every((scope) => validScopes.has(scope)) ? scopes : null;
+  return scopes !== null && scopes.every((scope) => validScopes.has(scope)) ? [...new Set(scopes)] : null;
 }
 
 function parseTokenRevokeId(path: string): string | null {
@@ -245,6 +250,14 @@ export async function handleDashboardRequest(
         description: tool.description,
         requiredScope: tool.requiredScope,
       })),
+      // Lisibles par toute session qui gère des jetons ; modifiables par
+      // PUT /api/config (config:write) seulement.
+      profiles: (deps.profiles ?? []).map((profile) => ({
+        id: profile.id,
+        name: profile.name,
+        scope: profileScope(profile.id),
+        scopes: [...profile.scopes],
+      })),
     });
     return;
   }
@@ -276,7 +289,7 @@ export async function handleDashboardRequest(
       sendJson(response, 400, { error: "invalid_json" });
       return;
     }
-    const input = validateTokenInput(body, deps.proxy);
+    const input = validateTokenInput(body, deps);
     if (input === null) {
       await append(deps.db, actor, "dashboard.token_creation_refused", null, { reason: "invalid_request" });
       sendJson(response, 400, { error: "invalid_token_request" });
@@ -309,7 +322,7 @@ export async function handleDashboardRequest(
       sendJson(response, 400, { error: reason });
       return;
     }
-    const scopes = validateTokenScopes(body, deps.proxy);
+    const scopes = validateTokenScopes(body, deps);
     if (scopes === null) {
       sendJson(response, 400, { error: "invalid_token_scopes" });
       return;

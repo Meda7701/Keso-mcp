@@ -32,6 +32,7 @@ font-family:Archivo,"Segoe UI",system-ui,sans-serif;font-size:14px;font-weight:4
 .cable-4{--cable:#ea580c}
 .cable-5{--cable:#0891b2}
 .cable-admin{--cable:#ca8a04}
+.cable-profile{--cable:#64748b}
 
 *,*::before,*::after{box-sizing:border-box}
 [hidden]{display:none!important}
@@ -260,6 +261,14 @@ input[type=checkbox]{width:15px;height:15px;flex:0 0 auto;margin:0;accent-color:
 .issued-token .hint:empty{display:none}
 .token-secret{display:flex;align-items:center;gap:.6rem}
 .token-secret code{min-width:0;flex:1;padding:.5rem .7rem;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface)}
+.profile-list{display:grid;gap:.4rem;margin:0;padding:0;list-style:none}
+.profile-item{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem 1rem;padding:.55rem .8rem;border:1px solid var(--line);border-left:3px solid var(--cable);border-radius:var(--radius-sm)}
+.profile-item strong{font-weight:600}
+.profile-item code{color:var(--muted);font-size:.82rem}
+.profile-item .count{color:var(--muted);font-size:.86rem}
+.profile-item .profile-actions{display:flex;gap:.4rem;margin-left:auto}
+.profile-editor{display:grid;gap:1rem;margin-bottom:1rem;padding:1rem;border:1px solid var(--line);border-radius:var(--radius);background:var(--raised)}
+.profile-editor .fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:1rem}
 .access-list{display:grid;gap:.3rem}
 .access summary{display:flex;width:max-content;max-width:100%;align-items:center;gap:.45rem;cursor:pointer;list-style:none}
 .access summary::-webkit-details-marker{display:none}
@@ -322,7 +331,7 @@ td.empty-state{padding:2rem 0;text-align:center}
 --action:#fafafa;--on-action:#09090b;--action-hover:#d4d4d8;
 --ok:#4ade80;--warn:#fbbf24;--bad:#f87171;--ok-soft:#0f2417;--warn-soft:#291f08;--bad-soft:#2a1212;
 --ok-line:#14532d;--warn-line:#713f12;--bad-line:#7f1d1d;--focus:#60a5fa}
-.cable-0{--cable:#60a5fa}.cable-1{--cable:#f472b6}.cable-2{--cable:#4ade80}.cable-3{--cable:#a78bfa}.cable-4{--cable:#fb923c}.cable-5{--cable:#22d3ee}.cable-admin{--cable:#facc15}
+.cable-0{--cable:#60a5fa}.cable-1{--cable:#f472b6}.cable-2{--cable:#4ade80}.cable-3{--cable:#a78bfa}.cable-4{--cable:#fb923c}.cable-5{--cable:#22d3ee}.cable-admin{--cable:#facc15}.cable-profile{--cable:#94a3b8}
 .is-dirty>.save-bar{box-shadow:0 8px 24px rgba(0,0,0,.5)}
 }
 

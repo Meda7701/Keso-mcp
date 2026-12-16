@@ -118,6 +118,11 @@ Sans `KESO_DASHBOARD_AUTH`, le dashboard refuse tout accès.
 4. Dans **Jetons**, accordez au jeton du client MCP le droit de ces outils. Le
    droit `stock.call` (appel libre de tout chemin autorisé) est plus large :
    à réserver aux usages qui en ont besoin.
+5. Pour donner les mêmes outils à plusieurs clients, créez un **profil** dans
+   **Jetons → Profils** puis accordez-le aux jetons. Modifier le profil change
+   aussitôt les droits de tous ses jetons. Un client ne voit dans `tools/list`
+   que les outils auxquels son jeton a droit : un jeton par agent permet de
+   décider quel agent utilise quel outil.
 
 Limites par connecteur : 1000 opérations proposées, 100 cochées, 50 paramètres
 et 50 propriétés de corps JSON par opération. Voir les

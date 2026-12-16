@@ -406,16 +406,17 @@ describe("serveur MCP Keso (intégration HTTP)", () => {
     expect(mock.requests).toHaveLength(before);
   });
 
-  it("refuse par défaut l'outil générique sans son scope immuable", async () => {
+  it("masque et refuse par défaut l'outil générique sans son scope immuable", async () => {
     const { baseUrl, db, auditRows, mock } = await createFixture();
     const issued = await createToken(db, "agent-sans-connecteur", [scopeForToolId("connector.other.call")]);
     const client = await connectClient(baseUrl, issued.token);
     const requestsBefore = mock.requests.length;
 
+    expect((await client.listTools()).tools.map((tool) => tool.name)).not.toContain("gitea.call");
     const result = await client.callTool({ name: "gitea.call", arguments: { path: "/api/v1/user" } });
 
     expect(result.isError).toBe(true);
-    expect(textOf(result)).toBe("scope_denied");
+    expect(textOf(result)).toMatch(/not found|unknown tool/i);
     expect(mock.requests).toHaveLength(requestsBefore);
     expect(auditRows.find((row) => row.action === MCP_TOOL_DENIED_ACTION && row.tool_id === "connector.gitea.call")).toMatchObject({
       actor: issued.id,
@@ -794,7 +795,7 @@ describe("serveur MCP Keso (intégration HTTP)", () => {
 
   it("reflète l'ajout puis le retrait à chaud d'un connecteur dans tools/list", async () => {
     const { baseUrl, db, mock, deps } = await createFixture();
-    const issued = await createToken(db, "agent-reload", []);
+    const issued = await createToken(db, "agent-reload", [scopeForToolId(connectorCallToolId("obsidian"))]);
     const client = await connectClient(baseUrl, issued.token);
     expect((await client.listTools()).tools.map((tool) => tool.name)).not.toContain("obsidian.call");
 
@@ -817,6 +818,29 @@ describe("serveur MCP Keso (intégration HTTP)", () => {
 
     deps.proxy.connectors = [gitea];
     expect((await client.listTools()).tools.map((tool) => tool.name)).not.toContain("obsidian.call");
+  });
+
+  it("applique à chaud les droits d'un profil, sans jamais en tirer config:write", async () => {
+    const { baseUrl, db, deps, mock } = await createFixture();
+    const callScope = scopeForToolId(connectorCallToolId("gitea"));
+    deps.profiles = [{ id: "forge", name: "Forge", scopes: [callScope] }];
+    const issued = await createToken(db, "agent-profil", ["profile:forge"]);
+    const client = await connectClient(baseUrl, issued.token);
+
+    expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(["gitea.call"]);
+    const before = mock.requests.length;
+    const result = await client.callTool({ name: "gitea.call", arguments: { path: "/api/v1/user" } });
+    expect(result.isError).not.toBe(true);
+    expect(mock.requests.length).toBe(before + 1);
+
+    // Profil vidé puis supprimé : le jeton perd l'outil dès la requête suivante.
+    deps.profiles = [{ id: "forge", name: "Forge", scopes: [] }];
+    expect((await client.listTools()).tools).toEqual([]);
+    deps.profiles = [];
+    expect((await client.listTools()).tools).toEqual([]);
+    const denied = await client.callTool({ name: "gitea.call", arguments: { path: "/api/v1/user" } });
+    expect(denied.isError).toBe(true);
+    expect(mock.requests.length).toBe(before + 1);
   });
 
   it("refuse un token kes_ bien formé mais inconnu (401 indistinguable, audit mcp.auth_failed)", async () => {

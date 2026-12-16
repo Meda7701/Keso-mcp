@@ -78,6 +78,9 @@ chaque requête à partir de la configuration effective. Un ajout ou un retrait
 dans `connectors` est donc visible au prochain `tools/list`. Aucun outil n'est
 écrit à la main pour un service : chaque connecteur publie `<id>.call` et un
 outil par opération cochée. Sans connecteur, `tools/list` répond une liste vide.
+La liste est filtrée par jeton : seuls les outils dont le jeton a le scope,
+directement ou via un profil `profile:<id>` (voir
+[spec-securite](spec-securite.md#profils-de-droits)), sont publiés.
 
 ### Découverte OpenAPI
 
