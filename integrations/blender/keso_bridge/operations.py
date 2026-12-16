@@ -299,7 +299,19 @@ def get_capabilities() -> dict:
         "units": {"location": "mètres", "rotation": "degrés (Euler XYZ)", "color": "0 à 1, [r, g, b] ou [r, g, b, a]"},
         "files": "Les noms de fichiers sont relatifs au dossier de travail du module, sans sous-dossier.",
         "python_enabled": settings.python_enabled,
+        "python": PYTHON_HELP if settings.python_enabled else "Désactivé dans les préférences du module.",
     }
+
+
+PYTHON_HELP = {
+    "usage": "execute_python {\"code\": \"...\"} exécute le code sur le fil principal de Blender. "
+             "Affectez la valeur à renvoyer à la variable result (JSON) ; print() est renvoyé dans stdout.",
+    "names": "bpy, C (bpy.context), D (bpy.data), bmesh, mathutils, override",
+    "operators": "Les opérateurs liés à un éditeur (bpy.ops.object.*, bpy.ops.mesh.*, view3d…) "
+                 "s'appellent dans « with override(): ... » (vue 3D) ou « with override('NODE_EDITOR'): ... ».",
+    "example": "with override():\n    bpy.ops.mesh.primitive_cube_add(size=1)\nresult = C.active_object.name",
+    "errors": "Une exception renvoie ok=false avec la trace ; la scène garde ce qui a été fait avant.",
+}
 
 
 def get_scene() -> dict:
@@ -769,13 +781,42 @@ def import_file(body: dict) -> dict:
     return {"imported": added}
 
 
+@contextlib.contextmanager
+def area_override(area_type: str = "VIEW_3D"):  # type: ignore[no-untyped-def]
+    """Context for operators that need an editor, e.g.
+    ``with override(): bpy.ops.object.shade_smooth()``.
+
+    Code sent by Keso runs from a timer, without area or region: operators
+    tied to an editor fail with "context is incorrect" unless they get one.
+    Without interface (``blender -b``) there is no editor: the block gets
+    the scene and its view layer, which mesh and object operators need.
+    """
+    wm = bpy.context.window_manager
+    for window in (wm.windows if wm is not None else ()):
+        for area in window.screen.areas:
+            if area.type != area_type:
+                continue
+            region = next((r for r in area.regions if r.type == "WINDOW"), None)
+            with bpy.context.temp_override(window=window, screen=window.screen, area=area, region=region):
+                yield
+            return
+    scene = _scene()
+    with bpy.context.temp_override(scene=scene, view_layer=scene.view_layers[0]):
+        yield
+
+
 def execute_python(body: dict) -> dict:
     if not settings.python_enabled:
         raise BridgeError(403, "python_disabled", "L'exécution de Python est désactivée.")
     code = body.get("code")
     if not isinstance(code, str) or len(code) > 200_000:
         raise _bad("invalid_code", "code attend un texte de 200 000 caractères au plus.")
-    namespace: dict[str, Any] = {"bpy": bpy, "__name__": "__keso__", "result": None}
+    import mathutils
+
+    namespace: dict[str, Any] = {
+        "bpy": bpy, "C": bpy.context, "D": bpy.data, "bmesh": bmesh, "mathutils": mathutils,
+        "override": area_override, "__name__": "__keso__", "result": None,
+    }
     stdout = io.StringIO()
     try:
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stdout):

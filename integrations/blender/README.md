@@ -33,6 +33,40 @@ partir de Blender 4.2 et a été testée sur Blender 5.2.
 Chaque modification reçue crée une étape d'annulation : Ctrl+Z fonctionne
 dans Blender.
 
+## Accès complet à Blender
+
+Les opérations ci-dessus couvrent l'usage courant. Pour tout le reste
+(géométrie, nœuds de matériaux, Geometry Nodes, sculpture, physique,
+compositing…), cochez **Autoriser l'exécution de Python** dans les préférences
+de l'extension. L'outil `execute_python` apparaît alors dans Keso : l'agent
+envoie du code Python, exécuté sur le fil principal de Blender, avec toute
+l'API `bpy`.
+
+- Le code dispose de `bpy`, `C` (`bpy.context`), `D` (`bpy.data`), `bmesh`,
+  `mathutils` et `override`.
+- La valeur affectée à `result` est renvoyée en JSON, et tout ce qui est
+  affiché par `print()` est renvoyé dans `stdout`. En cas d'exception, la
+  réponse contient `ok: false` et la trace.
+- Les opérateurs liés à un éditeur échouent hors de l'interface (« context is
+  incorrect »). Appelez-les dans `with override():` (vue 3D par défaut, ou
+  `override("NODE_EDITOR")`, etc.) :
+
+  ```python
+  with override():
+      bpy.ops.mesh.primitive_cube_add(size=1)
+      bpy.ops.object.shade_smooth()
+  result = C.active_object.name
+  ```
+
+- `get_capabilities` renvoie ce mode d'emploi aux agents. Keso ne leur
+  transmet pas les descriptions de l'OpenAPI.
+
+Après avoir coché ou décoché la case, relancez la recherche des opérations dans
+Keso, cochez `execute_python` et accordez son droit au jeton. Cet outil donne
+aussi accès à la machine qui exécute Blender (fichiers, réseau, programmes) :
+réservez-le à un jeton Keso dédié et gardez la liste d'adresses autorisées
+réduite au serveur Keso.
+
 ## Sécurité
 
 - **Jeton obligatoire** à chaque requête (`Authorization: Bearer …`), 32
@@ -66,7 +100,7 @@ installées ensemble.
    ```
 
 2. Dans Blender : **Édition → Préférences → Extensions → ⌄ → Installer depuis
-   le disque**, choisissez `keso_bridge-1.0.0.zip`.
+   le disque**, choisissez `keso_bridge-1.1.0.zip`.
 3. Dans les préférences de l'extension, cliquez sur **Démarrer**. Un jeton est
    généré au premier démarrage. Cochez **Démarrer avec Blender** pour ne plus
    y penser.

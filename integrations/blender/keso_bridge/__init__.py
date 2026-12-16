@@ -19,7 +19,7 @@ from bpy.props import BoolProperty, IntProperty, StringProperty
 
 from . import operations, server
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 DEFAULT_PORT = 8765
 DEFAULT_ALLOWED = "127.0.0.1, ::1"
 

@@ -201,6 +201,14 @@ def unit_checks(workdir: str) -> None:
     check(result["ok"] and result["stdout"] == "hi\n" and isinstance(result["result"], int), "Python activé")
     result = operations.execute_python({"code": "raise ValueError('boom')"})
     check(not result["ok"] and "boom" in result["error"], "erreur Python renvoyée")
+    result = operations.execute_python({"code": (
+        "with override():\n"
+        "    bpy.ops.mesh.primitive_cube_add(size=1)\n"
+        "    bpy.context.active_object.name = 'ViaOps'\n"
+        "    bpy.ops.object.shade_smooth()\n"
+        "result = [o.name for o in D.objects if o.name == 'ViaOps']")})
+    check(result["ok"] and result["result"] == ["ViaOps"], "opérateur via override " + str(result.get("error"))[-600:])
+    check(isinstance(operations.get_capabilities()["python"], dict), "mode d'emploi Python publié")
     operations.settings.python_enabled = False
 
 
