@@ -40,6 +40,7 @@ Un service est compatible s'il publie une description **OpenAPI 3.x ou Swagger
 |---|---|---|---|
 | **Gitea** | ✅ testé (515 opérations) | `/swagger.v1.json`, trouvée seule | Bearer |
 | **Venice.ai** | ✅ testé (17 opérations) | `/openapi.json`, trouvée seule | Bearer |
+| **Blender** | ✅ testé (21 opérations) | via l'extension [Keso Bridge](integrations/blender/README.md) | Bearer |
 | Forgejo | 🟡 devrait fonctionner | `/swagger.v1.json` | Bearer |
 | LiteLLM | 🟡 devrait fonctionner | `/openapi.json` | Bearer |
 | Mealie | 🟡 devrait fonctionner | `/openapi.json` | Bearer |
@@ -178,6 +179,7 @@ npm run lint    # ESLint
 | [`docs/schema-db.md`](docs/schema-db.md) | schéma PostgreSQL |
 | [`docs/runbook.md`](docs/runbook.md) | déploiement et exploitation |
 | [`docs/services-compatibles.md`](docs/services-compatibles.md) | services testés et compatibles |
+| [`integrations/blender/`](integrations/blender/README.md) | extension Keso Bridge : piloter Blender depuis Keso |
 
 ## Licence
 

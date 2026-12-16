@@ -23,6 +23,7 @@ connecteur, puis à la racine :
 |---|---|---|---|
 | Gitea | `/swagger.v1.json` (trouvée seule) | Bearer (jeton d'accès) | 515 opérations sur 537 |
 | Venice.ai | `/openapi.json` à la racine (trouvée seule) | Bearer (clé API) | 17 opérations |
+| Blender (4.2 et plus) | `/openapi.json` publiée par l'extension [Keso Bridge](../integrations/blender/README.md) | Bearer (jeton du module) | 21 opérations |
 
 ## Devraient fonctionner (non testés)
 

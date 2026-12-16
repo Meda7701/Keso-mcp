@@ -1,0 +1,20 @@
+schema_version = "1.0.0"
+
+id = "keso_bridge"
+version = "1.0.0"
+name = "Keso Bridge"
+tagline = "Pilotage de Blender par une API HTTP OpenAPI, pour Keso"
+maintainer = "Keso"
+type = "add-on"
+website = "https://github.com/Meda7701/Keso-mcp/tree/main/integrations/blender"
+blender_version_min = "4.2.0"
+
+license = [
+  "SPDX:GPL-3.0-or-later",
+]
+
+tags = ["Development", "Pipeline"]
+
+[permissions]
+network = "Serveur HTTP protégé par jeton pour les commandes de Keso"
+files = "Rendus, exports et imports dans le dossier de travail"
