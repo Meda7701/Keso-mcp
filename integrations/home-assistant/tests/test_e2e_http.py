@@ -638,7 +638,7 @@ class E2EHttpTests(unittest.TestCase):
             *PKG_ROOT.rglob("*.py"),
             PKG_ROOT / "config.yaml",
             PKG_ROOT / "Dockerfile",
-            PKG_ROOT / "repository.yaml",
+            PKG_ROOT.parents[1] / "repository.yaml",
             PKG_ROOT / "pyproject.toml",
             PKG_ROOT / "openapi.json",
             REPO / "tests" / "discovery" / "home-assistant-spec.test.ts",
