@@ -16,6 +16,8 @@
 
 ## Pourquoi Keso
 
+Sur Home Assistant OS, [ajoutez le dépôt Keso à votre boutique](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2FMeda7701%2FKeso-mcp) pour installer **Keso HA Maintenance Bridge**. [Guide de configuration](integrations/home-assistant/README.md)
+
 Brancher un agent IA sur Gitea, un service d'images ou une API maison demande en
 général un serveur MCP par service, chacun avec ses secrets. Keso les remplace
 par une seule passerelle :

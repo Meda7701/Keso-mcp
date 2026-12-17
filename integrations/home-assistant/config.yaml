@@ -1,0 +1,30 @@
+name: "Keso HA Maintenance Bridge"
+version: "0.1.0"
+slug: "keso_ha_bridge"
+description: "Passerelle HTTP OpenAPI sécurisée de diagnostic, configuration et maintenance Home Assistant pour Keso MCP."
+url: "https://github.com/Meda7701/Keso-mcp"
+arch:
+  - aarch64
+  - amd64
+init: false
+startup: services
+boot: auto
+homeassistant_api: true
+hassio_api: true
+hassio_role: manager
+map:
+  - homeassistant_config:rw
+ports:
+  "8767/tcp": 8767
+ports_description:
+  "8767/tcp": "API HTTP OpenAPI Keso HA Bridge (Bearer + CIDR allowlist)"
+options:
+  token: ""
+  allowed_networks: "127.0.0.1, ::1"
+  allow_config_write: false
+  allow_supervisor_actions: false
+schema:
+  token: password
+  allowed_networks: str
+  allow_config_write: bool
+  allow_supervisor_actions: bool

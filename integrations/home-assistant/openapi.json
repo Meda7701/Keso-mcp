@@ -1,0 +1,1479 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Keso Home Assistant Bridge",
+    "version": "0.1.0",
+    "description": "Configuration, diagnostic et maintenance de Home Assistant (HAOS et autonome) via HTTP."
+  },
+  "components": {
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  },
+  "security": [
+    {
+      "bearer": []
+    }
+  ],
+  "paths": {
+    "/api/v1/status": {
+      "get": {
+        "operationId": "get_status",
+        "summary": "État du bridge, mode (haos_addon/standalone) et connexion Home Assistant",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/capabilities": {
+      "get": {
+        "operationId": "get_capabilities",
+        "summary": "Capacités, domaines rechargeables, extensions protégées et workflow de maintenance",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/health": {
+      "get": {
+        "operationId": "get_system_health",
+        "summary": "Synthèse santé Core, Supervisor, intégrations en erreur et entités indisponibles",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/logs/errors": {
+      "get": {
+        "operationId": "get_error_log",
+        "summary": "Lire et filtrer le journal d'erreurs Home Assistant Core",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "tail_lines",
+            "in": "query",
+            "required": false,
+            "description": "Nombre maximal de lignes finales à retourner (défaut 100, max 500).",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "description": "Filtre texte insensible à la casse.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "level",
+            "in": "query",
+            "required": false,
+            "description": "Filtre sur le niveau de log (ERROR, WARNING, INFO, DEBUG).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/repairs": {
+      "get": {
+        "operationId": "list_repairs",
+        "summary": "Lister les problèmes ouverts dans Home Assistant Repairs",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/integrations": {
+      "get": {
+        "operationId": "list_integrations",
+        "summary": "Lister les entrées de configuration et leur état",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "query",
+            "required": false,
+            "description": "Filtrer par domaine d'intégration.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "only_errors",
+            "in": "query",
+            "required": false,
+            "description": "Ne retourner que les intégrations dont l'état n'est pas loaded.",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/integrations/reload": {
+      "post": {
+        "operationId": "reload_integration",
+        "summary": "Recharger une entrée d'intégration par entry_id",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "entry_id": {
+                    "type": "string",
+                    "description": "Identifiant de l'entrée de configuration à recharger."
+                  }
+                },
+                "required": [
+                  "entry_id"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/entities/audit": {
+      "get": {
+        "operationId": "audit_entities",
+        "summary": "Auditer les entités indisponibles, inconnues, désactivées ou orphelines",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "filter_mode",
+            "in": "query",
+            "required": false,
+            "description": "Mode de filtrage : unavailable (défaut), unknown, disabled, orphaned, all.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "unavailable",
+                "unknown",
+                "disabled",
+                "orphaned",
+                "all"
+              ]
+            }
+          },
+          {
+            "name": "domain",
+            "in": "query",
+            "required": false,
+            "description": "Filtrer par domaine d'entité (ex. light, sensor).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "area_id",
+            "in": "query",
+            "required": false,
+            "description": "Filtrer par identifiant de pièce.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "description": "Recherche texte sur entity_id ou nom.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Nombre maximal d'entités retournées (défaut 50, max 200).",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/entities/detail/{entity_id}": {
+      "get": {
+        "operationId": "get_entity_details",
+        "summary": "Lire l'état, l'entrée de registre et l'appareil d'une entité",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "entity_id",
+            "in": "path",
+            "required": true,
+            "description": "Identifiant de l'entité Home Assistant (ex. light.salon).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/traces": {
+      "get": {
+        "operationId": "list_traces",
+        "summary": "Lister les traces d'exécution d'automatisations ou scripts",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "query",
+            "required": false,
+            "description": "Domaine ciblé : automation ou script.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "automation",
+                "script"
+              ]
+            }
+          },
+          {
+            "name": "item_id",
+            "in": "query",
+            "required": false,
+            "description": "Identifiant de l'automatisation ou du script.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/traces/detail": {
+      "get": {
+        "operationId": "get_trace",
+        "summary": "Lire le détail d'une exécution (trace) spécifique",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "query",
+            "required": true,
+            "description": "Domaine : automation ou script.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "automation",
+                "script"
+              ]
+            }
+          },
+          {
+            "name": "item_id",
+            "in": "query",
+            "required": true,
+            "description": "Identifiant de l'automatisation ou du script.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "run_id",
+            "in": "query",
+            "required": true,
+            "description": "Identifiant d'exécution de la trace.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/config/files": {
+      "get": {
+        "operationId": "list_config_files",
+        "summary": "Lister les fichiers de configuration accessibles dans /config",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "subdir",
+            "in": "query",
+            "required": false,
+            "description": "Sous-dossier relatif à lister dans /config.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/config/file": {
+      "get": {
+        "operationId": "read_config_file",
+        "summary": "Lire un fichier dans /config (pagination par lignes)",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "description": "Chemin relatif dans /config.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "start_line",
+            "in": "query",
+            "required": false,
+            "description": "Première ligne à lire (1 par défaut).",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "max_lines",
+            "in": "query",
+            "required": false,
+            "description": "Nombre maximal de lignes à lire (200 par défaut, max 1000).",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "write_config_file",
+        "summary": "Écrire un fichier dans /config avec sauvegarde automatique et validation optionnelle",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "description": "Chemin relatif du fichier dans /config."
+                  },
+                  "content": {
+                    "type": "string",
+                    "description": "Contenu complet UTF-8 à écrire."
+                  },
+                  "validate_after_write": {
+                    "type": "boolean",
+                    "description": "Vérifier la configuration HA après écriture avec rollback si invalide."
+                  }
+                },
+                "required": [
+                  "path",
+                  "content"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/config/secret_keys": {
+      "get": {
+        "operationId": "list_secret_keys",
+        "summary": "Lister uniquement les noms de clés top-level de secrets.yaml sans exposer de valeurs",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/config/backups": {
+      "get": {
+        "operationId": "list_config_backups",
+        "summary": "Lister les sauvegardes locales créées avant modification dans .keso_backups",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/config/restore": {
+      "post": {
+        "operationId": "restore_config_backup",
+        "summary": "Restaurer une sauvegarde de fichier depuis .keso_backups",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "backup_name": {
+                    "type": "string",
+                    "description": "Nom de la sauvegarde à restaurer."
+                  },
+                  "validate_after_restore": {
+                    "type": "boolean",
+                    "description": "Vérifier la configuration HA après restauration avec rollback si invalide."
+                  }
+                },
+                "required": [
+                  "backup_name"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/config/check": {
+      "post": {
+        "operationId": "check_config",
+        "summary": "Vérifier la validité de la configuration Home Assistant Core",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/config/reload": {
+      "post": {
+        "operationId": "reload_domain",
+        "summary": "Recharger à chaud un domaine YAML de Home Assistant",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "target": {
+                    "type": "string",
+                    "description": "Domaine à recharger.",
+                    "enum": [
+                      "automation",
+                      "script",
+                      "scene",
+                      "template",
+                      "group",
+                      "input_boolean",
+                      "input_number",
+                      "input_select",
+                      "input_text",
+                      "input_datetime",
+                      "input_button",
+                      "timer",
+                      "counter",
+                      "person",
+                      "zone",
+                      "core_config"
+                    ]
+                  }
+                },
+                "required": [
+                  "target"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/core/restart": {
+      "post": {
+        "operationId": "restart_core",
+        "summary": "Redémarrer Home Assistant Core",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "check_first": {
+                    "type": "boolean",
+                    "description": "Exécuter check_config avant de redémarrer (true par défaut)."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/automations/{automation_id}": {
+      "get": {
+        "operationId": "get_automation_config",
+        "summary": "Lire la configuration brute d'une automatisation",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "automation_id",
+            "in": "path",
+            "required": true,
+            "description": "Identifiant de l'automatisation.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "save_automation_config",
+        "summary": "Créer ou mettre à jour la configuration d'une automatisation",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "automation_id",
+            "in": "path",
+            "required": true,
+            "description": "Identifiant de l'automatisation.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "config": {
+                    "type": "object",
+                    "description": "Objet de configuration de l'automatisation."
+                  },
+                  "reload": {
+                    "type": "boolean",
+                    "description": "Recharger les automatisations après sauvegarde."
+                  }
+                },
+                "required": [
+                  "config"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "delete_automation_config",
+        "summary": "Supprimer une automatisation",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "automation_id",
+            "in": "path",
+            "required": true,
+            "description": "Identifiant de l'automatisation.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/scripts/{script_id}": {
+      "get": {
+        "operationId": "get_script_config",
+        "summary": "Lire la configuration brute d'un script",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "script_id",
+            "in": "path",
+            "required": true,
+            "description": "Identifiant du script.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "save_script_config",
+        "summary": "Créer ou mettre à jour la configuration d'un script",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "script_id",
+            "in": "path",
+            "required": true,
+            "description": "Identifiant du script.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "config": {
+                    "type": "object",
+                    "description": "Objet de configuration du script."
+                  },
+                  "reload": {
+                    "type": "boolean",
+                    "description": "Recharger les scripts après sauvegarde."
+                  }
+                },
+                "required": [
+                  "config"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "delete_script_config",
+        "summary": "Supprimer un script",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "script_id",
+            "in": "path",
+            "required": true,
+            "description": "Identifiant du script.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/registries": {
+      "get": {
+        "operationId": "list_registries",
+        "summary": "Lister un registre Home Assistant (areas, devices, floors, labels)",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "required": true,
+            "description": "Type de registre : areas, devices, floors ou labels.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "areas",
+                "devices",
+                "floors",
+                "labels"
+              ]
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "description": "Filtre texte insensible à la casse.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "area_id",
+            "in": "query",
+            "required": false,
+            "description": "Filtrer par identifiant de pièce.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Nombre maximal d'entrées retournées.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/registries/areas": {
+      "post": {
+        "operationId": "manage_area",
+        "summary": "Créer, modifier ou supprimer une pièce dans le registre des zones",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "description": "Opération sur le registre des pièces.",
+                    "enum": [
+                      "create",
+                      "update",
+                      "delete"
+                    ]
+                  },
+                  "area_id": {
+                    "type": "string",
+                    "description": "Identifiant de la pièce (requis pour update/delete)."
+                  },
+                  "name": {
+                    "type": "string",
+                    "description": "Nom affiché de la pièce."
+                  },
+                  "floor_id": {
+                    "type": "string",
+                    "description": "Identifiant de l'étage associé."
+                  },
+                  "icon": {
+                    "type": "string",
+                    "description": "Icône MDI (ex. mdi:sofa)."
+                  },
+                  "aliases": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Liste des alias de la pièce."
+                  }
+                },
+                "required": [
+                  "action"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/registries/entity": {
+      "post": {
+        "operationId": "update_entity_registry",
+        "summary": "Mettre à jour ou supprimer une entrée du registre d'entités",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "description": "Opération sur le registre d'entité.",
+                    "enum": [
+                      "update",
+                      "remove"
+                    ]
+                  },
+                  "entity_id": {
+                    "type": "string",
+                    "description": "Identifiant courant de l'entité."
+                  },
+                  "new_entity_id": {
+                    "type": "string",
+                    "description": "Nouvel identifiant pour renommer l'entité."
+                  },
+                  "name": {
+                    "type": "string",
+                    "description": "Nom personnalisé de l'entité."
+                  },
+                  "area_id": {
+                    "type": "string",
+                    "description": "Identifiant de la pièce assignée."
+                  },
+                  "disabled_by": {
+                    "type": "string",
+                    "description": "Source de désactivation (ex. user ou chaîne vide pour réactiver)."
+                  },
+                  "hidden_by": {
+                    "type": "string",
+                    "description": "Source de masquage (ex. user ou chaîne vide pour réafficher)."
+                  },
+                  "labels": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Liste d'identifiants de labels."
+                  }
+                },
+                "required": [
+                  "action",
+                  "entity_id"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/dashboards": {
+      "get": {
+        "operationId": "list_dashboards",
+        "summary": "Lister les tableaux de bord Lovelace",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/dashboards/config": {
+      "get": {
+        "operationId": "get_dashboard_config",
+        "summary": "Lire la configuration YAML/JSON d'un tableau de bord Lovelace",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "url_path",
+            "in": "query",
+            "required": false,
+            "description": "Chemin URL du dashboard (omis pour le dashboard par défaut).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "save_dashboard_config",
+        "summary": "Sauvegarder la configuration d'un tableau de bord Lovelace",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "config": {
+                    "type": "object",
+                    "description": "Configuration Lovelace complète du tableau de bord."
+                  },
+                  "url_path": {
+                    "type": "string",
+                    "description": "Chemin URL du dashboard (omis pour le dashboard par défaut)."
+                  }
+                },
+                "required": [
+                  "config"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/templates/render": {
+      "post": {
+        "operationId": "render_template",
+        "summary": "Évaluer un template Jinja2 via Home Assistant Core",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "template": {
+                    "type": "string",
+                    "description": "Expression ou modèle Jinja2 à évaluer."
+                  }
+                },
+                "required": [
+                  "template"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/supervisor/backups": {
+      "get": {
+        "operationId": "list_backups",
+        "summary": "Lister les sauvegardes Supervisor HAOS",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "create_backup",
+        "summary": "Créer une sauvegarde complète ou partielle via Supervisor",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "description": "Nom de la sauvegarde."
+                  },
+                  "mode": {
+                    "type": "string",
+                    "description": "Type de sauvegarde.",
+                    "enum": [
+                      "full",
+                      "partial"
+                    ]
+                  },
+                  "homeassistant": {
+                    "type": "boolean",
+                    "description": "Inclure Home Assistant Core (mode partiel)."
+                  },
+                  "folders": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Dossiers à inclure (mode partiel)."
+                  },
+                  "addons": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Slugs des add-ons à inclure (mode partiel)."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/supervisor/updates": {
+      "get": {
+        "operationId": "list_updates",
+        "summary": "Lister les mises à jour disponibles (Supervisor, Core, OS, add-ons)",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/supervisor/addons": {
+      "get": {
+        "operationId": "list_addons",
+        "summary": "Lister les add-ons installés dans Supervisor",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/supervisor/addons/{slug}/logs": {
+      "get": {
+        "operationId": "get_addon_logs",
+        "summary": "Lire les dernières lignes du journal d'un add-on Supervisor",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "description": "Slug de l'add-on Supervisor.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tail_lines",
+            "in": "query",
+            "required": false,
+            "description": "Nombre maximal de lignes finales (défaut 100, max 500).",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/supervisor/addons/{slug}/action": {
+      "post": {
+        "operationId": "addon_action",
+        "summary": "Démarrer, arrêter, redémarrer ou recharger un add-on Supervisor",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "description": "Slug de l'add-on Supervisor.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "description": "Action sur l'add-on.",
+                    "enum": [
+                      "start",
+                      "stop",
+                      "restart",
+                      "reload"
+                    ]
+                  }
+                },
+                "required": [
+                  "action"
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
