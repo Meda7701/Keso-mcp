@@ -189,6 +189,8 @@ class FakeHAEnvironment:
             None: {"title": "Accueil", "views": [{"title": "Vue 1"}]},
             "energie": {"title": "Énergie", "views": [{"title": "Conso"}]},
         }
+        self.error_log_404 = True  # HAOS 2026.12: /api/error_log answers 404
+        self.core_logs_ranges: list[str] = []
         self.error_log_text = "\n".join([
             "2026-01-01 10:00:00 INFO (MainThread) [homeassistant.core] Boot ok",
             "2026-01-01 10:00:01 WARNING (MainThread) [homeassistant.components.mqtt] Retry mqtt broker",
@@ -250,6 +252,7 @@ class FakeHAEnvironment:
             raw_body = bytes(buf[:clen])
             body = json.loads(raw_body.decode("utf-8")) if raw_body else None
             self.requests.append((method, target, body))
+            self.last_headers = headers
             self._handle_http(conn, method, target, body)
         finally:
             try:
@@ -415,7 +418,7 @@ class FakeHAEnvironment:
                         return
                 _send_http(conn, 404, json.dumps({"message": "Entity not found"}).encode())
                 return
-            if core_path == "/api/error_log" and method == "GET":
+            if core_path == "/api/error_log" and method == "GET" and not self.error_log_404:
                 _send_http(conn, 200, self.error_log_text.encode("utf-8"), content_type="text/plain; charset=utf-8")
                 return
             if core_path == "/api/config/core/check_config" and method == "POST":
@@ -500,10 +503,13 @@ class FakeHAEnvironment:
                 "data": {"addons": [
                     {"slug": "core_mosquitto", "name": "Mosquitto", "version": "6.4.0",
                      "version_latest": "6.4.1", "update_available": True, "state": "started"},
-                    {"slug": "local_keso_ha_bridge", "name": "Keso Bridge", "version": "0.1.0",
-                     "version_latest": "0.1.0", "update_available": False, "state": "started"},
+                    {"slug": "local_keso_ha_bridge", "name": "Keso Bridge", "version": "0.1.1",
+                     "version_latest": "0.1.1", "update_available": False, "state": "started"},
                 ]},
             }).encode())
+        elif target == "/core/logs":
+            self.core_logs_ranges.append(self.last_headers.get("range", ""))
+            _send_http(conn, 200, self.error_log_text.encode("utf-8"), content_type="text/plain; charset=utf-8")
         elif target == "/addons/core_mosquitto/logs":
             _send_http(conn, 200, b"line1\nline2\nline3\n", content_type="text/plain; charset=utf-8")
         elif re.fullmatch(r"/addons/[^/]+/(start|stop|restart|reload)", target):
@@ -677,6 +683,13 @@ class E2EHttpTests(unittest.TestCase):
         self.assertEqual(logs["returned_lines"], 1)
         self.assertIn("MQTT connection refused", logs["content"])
         self._req(bridge, "/logs/errors?tail_lines=501", status=400)
+
+        # HAOS: Supervisor /core/logs (text) is used since /api/error_log answers 404.
+        self.ha.core_logs_ranges.clear()
+        haos_logs = self._req(bridge, "/logs/errors?tail_lines=20&level=error&search=hue")
+        self.assertEqual(haos_logs["returned_lines"], 1)
+        self.assertIn("Hue bridge timeout", haos_logs["content"])
+        self.assertEqual(self.ha.core_logs_ranges, ["entries=:-500:"])
 
         # Repairs, integrations, reload_integration.
         self.assertEqual(self._req(bridge, "/repairs")["count"], 1)

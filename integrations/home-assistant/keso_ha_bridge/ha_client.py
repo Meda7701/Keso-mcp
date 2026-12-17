@@ -354,6 +354,7 @@ class HAClient:
         expect_text: bool = False,
         timeout: float | None = None,
         is_supervisor: bool = False,
+        extra_headers: dict[str, str] | None = None,
     ) -> Any:
         eff_timeout = self.timeout if timeout is None else float(timeout)
         deadline = time.monotonic() + eff_timeout
@@ -365,6 +366,8 @@ class HAClient:
             "User-Agent": "keso-ha-bridge",
             "Accept": "text/plain, application/json" if expect_text else "application/json",
         }
+        if extra_headers:
+            headers.update(extra_headers)
         if body is not None:
             encoded_body = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
             headers["Content-Type"] = "application/json"
@@ -495,6 +498,7 @@ class HAClient:
         query: dict[str, Any] | None = None,
         expect_text: bool = False,
         timeout: float | None = None,
+        headers: dict[str, str] | None = None,
     ) -> Any:
         if not self.supervisor_available:
             raise BridgeError(
@@ -513,6 +517,7 @@ class HAClient:
             expect_text=auto_text,
             timeout=timeout,
             is_supervisor=True,
+            extra_headers=headers,
         )
         if isinstance(payload, str):
             return payload
@@ -531,8 +536,11 @@ class HAClient:
         query: dict[str, Any] | None = None,
         expect_text: bool = False,
         timeout: float | None = None,
+        headers: dict[str, str] | None = None,
     ) -> Any:
-        return self.supervisor_request("GET", endpoint, query=query, expect_text=expect_text, timeout=timeout)
+        return self.supervisor_request(
+            "GET", endpoint, query=query, expect_text=expect_text, timeout=timeout, headers=headers
+        )
 
     def supervisor_post(
         self,

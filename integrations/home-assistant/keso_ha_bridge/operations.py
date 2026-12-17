@@ -362,7 +362,16 @@ class HAOperations:
                 "invalid_parameter",
                 f"tail_lines doit être compris entre 1 et {MAX_ERROR_LOG_LINES}.",
             )
-        raw = self.ha.core_get("/error_log", expect_text=True)
+        if self.ha.supervisor_available:
+            # HAOS: /api/error_log answers 404; the Supervisor serves the Core
+            # journal as text on GET /core/logs (Range "entries=:-N:" = last N lines).
+            raw = self.ha.supervisor_get(
+                "/core/logs",
+                expect_text=True,
+                headers={"Range": f"entries=:-{MAX_ERROR_LOG_LINES}:"},
+            )
+        else:
+            raw = self.ha.core_get("/error_log", expect_text=True)
         return _tail_and_cap_lines(
             raw if isinstance(raw, str) else str(raw),
             tail_lines=tail_lines,

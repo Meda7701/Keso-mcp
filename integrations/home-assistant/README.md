@@ -26,7 +26,7 @@ Linux hors HAOS). La description OpenAPI est aussi fournie dans
 | État & santé | `get_status` | état du bridge, mode (`haos_addon` ou `standalone`), disponibilité de `/config` et connexion Core / Supervisor |
 | | `get_capabilities` | fonctionnalités actives, domaines rechargeables, extensions et chemins protégés, contrat de rollback et workflow recommandé |
 | | `get_system_health` | synthèse santé Core, Supervisor (`supervisor`, `core`, `os`, `host`, `resolution`), intégrations en erreur et entités `unavailable` / `unknown` |
-| | `get_error_log` | lecture et filtrage du journal d'erreurs Core (`tail_lines` ≤ 500, `level`, `search`, plafonné à 128 Kio) |
+| | `get_error_log` | lecture et filtrage du journal Core (add-on HAOS : Supervisor `GET /core/logs`, en-tête `Range`; autonome : `/api/error_log`) (`tail_lines` ≤ 500, `level`, `search`, plafonné à 128 Kio) |
 | Diagnostic & traces | `list_repairs` | lister les problèmes ouverts dans Home Assistant Repairs |
 | | `list_integrations` | lister les entrées de configuration et leur état (`domain`, `only_errors`) |
 | | `reload_integration` | recharger à chaud une entrée d'intégration par `entry_id` |
@@ -118,13 +118,19 @@ utilisables.
   validés sans propriétés supplémentaires (`additionalProperties: false`), et
   TLS 1.2+ facultatif (`--tls-cert` et `--tls-key`).
 
-## Installation depuis GitHub sur Home Assistant OS
+## Installation sur Home Assistant OS
 
-Ouvrez [Ajouter le dépôt Keso](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2FMeda7701%2FKeso-mcp) dans votre navigateur, puis confirmez dans Home Assistant. Pour un ajout manuel, collez `https://github.com/Meda7701/Keso-mcp` dans le champ **Dépôts** de la boutique.
+### Depuis GitHub
 
-Sélectionnez **Keso HA Maintenance Bridge**, puis **Installer**. Configurez le jeton et les réseaux autorisés avant le premier démarrage, comme indiqué ci-dessous.
+1. Dans **Paramètres → Modules complémentaires → Boutique → ⋮ → Dépôts**, collez
+   l’URL Git `https://github.com/Meda7701/Keso-mcp` et cliquez sur **Ajouter**.
+   Vous pouvez aussi ouvrir [Ajouter le dépôt avec My Home Assistant](https://my.home-assistant.io/redirect/supervisor_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2FMeda7701%2FKeso-mcp)
+   dans votre navigateur et confirmer l’ajout sur votre instance.
+2. Dans la boutique, ouvrez **Keso HA Maintenance Bridge** sous **Keso Home Assistant Add-ons**
+   et cliquez sur **Installer**. HAOS construit le module sur la machine à partir du Dockerfile.
+3. Passez à [Configurer et démarrer](#configurer-et-démarrer).
 
-## Installation locale sur Home Assistant OS
+### Depuis une copie locale
 
 Procédure pour une machine dédiée Home Assistant OS (par exemple `10.0.101.3`) :
 
@@ -143,7 +149,8 @@ Procédure pour une machine dédiée Home Assistant OS (par exemple `10.0.101.3`
    complémentaires → ⋮ → Rechercher des mises à jour**, puis installez **Keso HA
    Maintenance Bridge** dans la section **Modules complémentaires locaux**.
 
-3. **Configurer et démarrer** :
+### Configurer et démarrer
+
    Dans l'onglet **Configuration** de l'add-on, renseignez :
    - `token` : un jeton aléatoire d'au moins 32 caractères (`openssl rand -base64 32`) ;
    - `allowed_networks` : l'adresse IP du serveur Keso uniquement (par exemple `10.0.0.31`) ;
@@ -255,6 +262,10 @@ et la génération des 39 outils MCP dans Keso.
 uv run --python 3.12 python -m unittest discover -s integrations/home-assistant/tests -v
 npm test
 ```
+
+## Mise à jour 0.1.1
+
+`get_error_log` utilisait `/api/error_log`, qui répond 404 sur HAOS 2026.12 (`ha_not_found`). En mode add-on, le bridge lit désormais le journal texte du Supervisor (`GET /core/logs`, `Range: entries=:-500:`), en lecture seule ; le mode autonome garde `/api/error_log`. Format MCP, filtres et limites inchangés. Pour mettre à jour : recharger la boutique d'applications, mettre à jour l'add-on vers 0.1.1 puis le redémarrer.
 
 ## Licence
 

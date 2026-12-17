@@ -1,5 +1,5 @@
 name: "Keso HA Maintenance Bridge"
-version: "0.1.0"
+version: "0.1.1"
 slug: "keso_ha_bridge"
 description: "Passerelle HTTP OpenAPI sécurisée de diagnostic, configuration et maintenance Home Assistant pour Keso MCP."
 url: "https://github.com/Meda7701/Keso-mcp"

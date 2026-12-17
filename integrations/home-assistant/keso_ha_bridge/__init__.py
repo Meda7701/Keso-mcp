@@ -4,7 +4,7 @@ for Home Assistant (HAOS and standalone) driven over HTTP by Keso."""
 
 from __future__ import annotations
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 from .config_files import (  # noqa: E402
     BACKUPS_DIRNAME,
