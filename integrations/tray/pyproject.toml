@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "keso-tray"
+version = "0.1.1"
+description = "Windows notification-area icon watching Keso and its bridges."
+license = { text = "GPL-3.0-or-later" }
+requires-python = ">=3.11"
+dependencies = ["pystray>=0.19", "Pillow>=10"]
+
+[project.scripts]
+keso-tray = "keso_tray.__main__:main"
+
+[tool.setuptools]
+packages = ["keso_tray"]
+
+[tool.setuptools.package-data]
+keso_tray = ["config.example.json"]

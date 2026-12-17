@@ -7,3 +7,11 @@ coverage/
 *.log
 __pycache__/
 *.pyc
+integrations/kdenlive/.venv/
+integrations/kdenlive/uv.lock
+integrations/kdenlive/*.egg-info/
+integrations/kdenlive/build/
+integrations/tray/.venv/
+integrations/tray/uv.lock
+integrations/tray/*.egg-info/
+integrations/tray/build/

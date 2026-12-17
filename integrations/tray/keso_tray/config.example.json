@@ -1,0 +1,38 @@
+{
+  "interval": 30,
+  "timeout": 5,
+  "dashboard_url": "https://keso.example.com/",
+  "targets": [
+    {
+      "name": "Keso",
+      "type": "keso",
+      "url": "https://keso.example.com",
+      "required": true,
+      "enabled": true
+    },
+    {
+      "name": "Video Bridge",
+      "type": "kdenlive",
+      "url": "http://10.0.0.20:8766",
+      "token_env": "KESO_VIDEO_BRIDGE_TOKEN",
+      "required": true,
+      "enabled": false
+    },
+    {
+      "name": "Home Assistant",
+      "type": "home-assistant",
+      "url": "http://10.0.0.30:8767",
+      "token_env": "KESO_HA_BRIDGE_TOKEN",
+      "required": true,
+      "enabled": false
+    },
+    {
+      "name": "Blender",
+      "type": "blender",
+      "url": "http://127.0.0.1:8765",
+      "token_env": "KESO_BLENDER_BRIDGE_TOKEN",
+      "required": false,
+      "enabled": false
+    }
+  ]
+}
