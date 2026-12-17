@@ -289,7 +289,7 @@ def match_route(method: str, path: str) -> tuple[Route | None, dict[str, str], b
     return None, {}, known
 
 
-def openapi_document(version: str = "0.1.1") -> dict:
+def openapi_document(version: str = "0.1.2") -> dict:
     """Build the OpenAPI 3.0.3 document compatible with Keso discovery."""
     paths: dict[str, dict] = {}
     for route in ROUTES:

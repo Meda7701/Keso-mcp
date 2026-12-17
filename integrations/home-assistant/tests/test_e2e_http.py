@@ -503,11 +503,18 @@ class FakeHAEnvironment:
                 "data": {"addons": [
                     {"slug": "core_mosquitto", "name": "Mosquitto", "version": "6.4.0",
                      "version_latest": "6.4.1", "update_available": True, "state": "started"},
-                    {"slug": "local_keso_ha_bridge", "name": "Keso Bridge", "version": "0.1.1",
-                     "version_latest": "0.1.1", "update_available": False, "state": "started"},
+                    {"slug": "local_keso_ha_bridge", "name": "Keso Bridge", "version": "0.1.2",
+                     "version_latest": "0.1.2", "update_available": False, "state": "started"},
                 ]},
             }).encode())
         elif target == "/core/logs":
+            # The real Supervisor compares Accept verbatim (text/plain or text/x-log).
+            if self.last_headers.get("accept", "") != "text/plain":
+                _send_http(conn, 400, json.dumps({
+                    "result": "error",
+                    "message": "Invalid content type requested. Only text/plain and text/x-log supported for now.",
+                }).encode())
+                return
             self.core_logs_ranges.append(self.last_headers.get("range", ""))
             _send_http(conn, 200, self.error_log_text.encode("utf-8"), content_type="text/plain; charset=utf-8")
         elif target == "/addons/core_mosquitto/logs":

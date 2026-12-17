@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Keso Home Assistant Bridge",
-    "version": "0.1.1",
+    "version": "0.1.2",
     "description": "Configuration, diagnostic et maintenance de Home Assistant (HAOS et autonome) via HTTP."
   },
   "components": {

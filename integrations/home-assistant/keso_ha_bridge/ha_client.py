@@ -364,7 +364,7 @@ class HAClient:
         headers = {
             "Authorization": f"Bearer {token}",
             "User-Agent": "keso-ha-bridge",
-            "Accept": "text/plain, application/json" if expect_text else "application/json",
+            "Accept": "text/plain" if expect_text else "application/json",
         }
         if extra_headers:
             headers.update(extra_headers)

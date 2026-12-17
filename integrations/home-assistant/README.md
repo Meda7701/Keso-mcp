@@ -263,6 +263,10 @@ uv run --python 3.12 python -m unittest discover -s integrations/home-assistant/
 npm test
 ```
 
+## Mise à jour 0.1.2
+
+Sur HAOS, `GET /core/logs` répondait 400 « Invalid content type requested » : le Supervisor compare l'en-tête `Accept` à l'identique et le bridge envoyait `text/plain, application/json`. Les lectures texte envoient désormais exactement `Accept: text/plain`. Pour mettre à jour : recharger la boutique d'applications, mettre à jour l'add-on vers 0.1.2 puis le redémarrer.
+
 ## Mise à jour 0.1.1
 
 `get_error_log` utilisait `/api/error_log`, qui répond 404 sur HAOS 2026.12 (`ha_not_found`). En mode add-on, le bridge lit désormais le journal texte du Supervisor (`GET /core/logs`, `Range: entries=:-500:`), en lecture seule ; le mode autonome garde `/api/error_log`. Format MCP, filtres et limites inchangés. Pour mettre à jour : recharger la boutique d'applications, mettre à jour l'add-on vers 0.1.1 puis le redémarrer.

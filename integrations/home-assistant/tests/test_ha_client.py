@@ -174,6 +174,15 @@ class HAClientHttpTests(unittest.TestCase):
                 _send_http(conn, 200, b"2026-01-01 ERROR line1\n", content_type="text/plain; charset=utf-8")
             elif target == "/core/api/template":
                 _send_http(conn, 200, b"42", content_type="text/plain")
+            elif target == "/core/logs":
+                # The real Supervisor compares Accept verbatim (text/plain or text/x-log).
+                if headers.get("accept", "") != "text/plain":
+                    _send_http(conn, 400, json.dumps({
+                        "result": "error",
+                        "message": "Invalid content type requested. Only text/plain and text/x-log supported for now.",
+                    }).encode())
+                else:
+                    _send_http(conn, 200, b"core log line\n", content_type="text/plain; charset=utf-8")
             elif target == "/supervisor/info":
                 _send_http(conn, 200, json.dumps({"result": "ok", "data": {"version": "2026.01.0"}}).encode())
             elif target == "/addons/core_mosquitto/logs":
@@ -196,6 +205,7 @@ class HAClientHttpTests(unittest.TestCase):
         self.assertEqual(client.core_post("/template", {"template": "{{ 42 }}"}, expect_text=True), "42")
         self.assertEqual(client.supervisor_get("/supervisor/info"), {"version": "2026.01.0"})
         self.assertEqual(client.supervisor_get("/addons/core_mosquitto/logs"), "mosquitto started\n")
+        self.assertEqual(client.supervisor_get("/core/logs"), "core log line\n")
 
         with self.assertRaises(BridgeError) as err_sup:
             client.supervisor_post("/addons/bad/restart", {})

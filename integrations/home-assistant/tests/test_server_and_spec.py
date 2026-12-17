@@ -41,7 +41,7 @@ LOCAL = "127.0.0.1"
 
 
 def make_bridge(operations: dict | None = None, *, allow: str = "127.0.0.1, ::1") -> Bridge:
-    config = BridgeConfig("127.0.0.1", 0, TOKEN, parse_networks(allow), version="0.1.1")
+    config = BridgeConfig("127.0.0.1", 0, TOKEN, parse_networks(allow), version="0.1.2")
     ops = {
         "get_status": lambda: {"ok": True},
         "list_integrations": lambda **kw: kw,
@@ -304,7 +304,7 @@ class HttpServerTests(unittest.TestCase):
             0,
             TOKEN,
             parse_networks("127.0.0.1"),
-            version="0.1.1",
+            version="0.1.2",
             tls_cert="cert.pem",
             tls_key="key.pem",
         )
@@ -348,7 +348,7 @@ class SpecTests(unittest.TestCase):
             if route.method == "POST":
                 self.assertIsNotNone(route.body, route.operation_id)
 
-        doc = spec.openapi_document("0.1.1")
+        doc = spec.openapi_document("0.1.2")
         self.assertEqual(doc["openapi"], "3.0.3")
         text = json.dumps(doc)
         for forbidden in ('"nullable"', '"readOnly"', '"oneOf"', '"anyOf"', '"allOf"', '"binary"', '"byte"'):
@@ -375,7 +375,7 @@ class SpecTests(unittest.TestCase):
             self.skipTest("tsx ou src/discovery/parse.ts indisponible")
         with tempfile.TemporaryDirectory() as tmp:
             doc = Path(tmp) / "openapi.json"
-            doc.write_text(json.dumps(spec.openapi_document("0.1.1")), encoding="utf-8")
+            doc.write_text(json.dumps(spec.openapi_document("0.1.2")), encoding="utf-8")
             script = Path(tmp) / "check.ts"
             script.write_text(
                 "import { readFileSync } from 'node:fs';\n"

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "keso-ha-bridge"
-version = "0.1.1"
+version = "0.1.2"
 description = "Home Assistant configuration, diagnostics and maintenance driven over HTTP by Keso."
 license = { text = "GPL-3.0-or-later" }
 requires-python = ">=3.11"
